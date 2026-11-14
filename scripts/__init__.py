@@ -1,1 +1,1 @@
-"""Command entry points for the balanced-PKL workflow."""
+"""Command entry points: prepare the dataset, train the classifier, compare obfuscators."""

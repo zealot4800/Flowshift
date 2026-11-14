@@ -1,1 +1,1 @@
-"""Balanced-flow classification, transformations and policy evaluation."""
+"""Raw-capture datasets, the baseline traffic classifier and dataset-level obfuscators."""

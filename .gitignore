@@ -6,5 +6,6 @@ __pycache__/
 !.env.example
 *.egg-info/
 results/
+experiments/
 papers/
 docs/*
