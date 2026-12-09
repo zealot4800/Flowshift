@@ -11,12 +11,11 @@ whatever the traffic.
 
 The size distribution and the rate come from training traffic only. ditto's
 evaluation runs links at up to 70% load, so the rate is set to load the link to
-`target_utilization` for a reference flow, times the number of flows sharing
-the tunnel, and never above what the link can carry. Flow rates here span
-several orders of magnitude, so the reference flow is a candidate setting (the
-mean load, or the 75th or 90th percentile flow): a low rate wastes less
-chaff but makes fast flows wait. Chaff is charged while the tunnel still holds
-real packets.
+`target_utilization` for a reference flow, and never above what the link can
+carry. Flow rates here span several orders of magnitude, so the reference flow
+is a candidate setting (the mean load, or the 75th or 90th percentile flow): a
+low rate wastes less chaff but makes fast flows wait. Chaff is charged while
+real packets are still waiting.
 """
 import numpy as np
 
@@ -55,7 +54,7 @@ class Ditto:
 
     def apply(self, trace, rng, label=None):
         slots = {d: self._direction(trace[trace[:, 1] == d, 0], np.minimum(trace[trace[:, 1] == d, 2], MTU)) for d in (0, 1)}
-        count = int(max(slot.max() for slot in slots.values() if len(slot))) + 1   # both directions run until the tunnel is empty
+        count = int(max(slot.max() for slot in slots.values() if len(slot))) + 1   # both directions run until the flow is sent
         index = np.repeat(np.arange(count), 2)
         observed = np.column_stack([np.rint(index * 1e9 / self.rate).astype(np.int64), np.tile([0, 1], count),
                                     self.pattern[index % len(self.pattern)]])
@@ -65,11 +64,11 @@ class Ditto:
         return observed, source, self.view
 
 
-def candidates(config, environment, link_bps, flows):
-    parameters = policy_parameters(config, environment, 'ditto')
-    key = (config['data']['root'], environment, parameters['pattern_length'])
+def candidates(config, link_bps):
+    parameters = policy_parameters(config, 'ditto')
+    key = (config['data']['root'], parameters['pattern_length'])
     if key not in _fitted:                                                 # training traffic only
-        windows, _, _ = dataset.load(config, environment, 'train')
+        windows, _, _ = dataset.load(config, 'train')
         sizes = np.minimum(np.concatenate([w[:, 2] for w in windows]), MTU)
         length = parameters['pattern_length']
         pattern = np.ceil(np.percentile(sizes, [(i + 1) * 100 / length for i in range(length)])).astype(int)
@@ -83,7 +82,7 @@ def candidates(config, environment, link_bps, flows):
     ceiling = link_bps / 8 / np.mean(pattern)                              # the link cannot carry more
     options = {}
     for name, byte_rate in levels.items():
-        rate = min(ceiling, max(1., flows * byte_rate / np.mean(pattern) / parameters['target_utilization']))
+        rate = min(ceiling, max(1., byte_rate / np.mean(pattern) / parameters['target_utilization']))
         label = f'pattern {pattern} B at {rate:.0f} packets/s per direction ({name})'
         if not any(f'at {rate:.0f} packets/s' in existing for existing in options):
             options[label] = Ditto(pattern, rate, dataset.WINDOW_SECONDS, dataset.WINDOW_PACKETS)

@@ -4,10 +4,13 @@ Every packet row is (time_ns, direction, ip_bytes, ip_header_bytes,
 transport_payload_bytes); direction 0 is the side that sent the first packet.
 """
 from collections import defaultdict
+import json
 from pathlib import Path
 import struct
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 LINK_OFFSETS = {1: 14, 113: 16, 276: 20, 12: 0, 101: 0, 228: 0, 229: 0}
 
@@ -122,11 +125,11 @@ def wire_packets(packets):
     return rows
 
 
-def windows(packets):
-    """Consecutive windows of one flow, closed by time span or packet count."""
+def windows(packets, limit=WINDOW_PACKETS):
+    """Consecutive windows of one flow, closed by time span or `limit` packets."""
     start, times = 0, packets[:, 0]
     for end in range(1, len(packets) + 1):
-        if end == len(packets) or end - start >= WINDOW_PACKETS or times[end] - times[start] >= WINDOW_SECONDS * 1e9:
+        if end == len(packets) or end - start >= limit or times[end] - times[start] >= WINDOW_SECONDS * 1e9:
             if end - start >= MIN_PACKETS:
                 window = packets[start:end].copy()
                 window[:, 0] -= window[0, 0]
@@ -188,15 +191,15 @@ def _capture_job(job):
     return environment, category, path.name, capture_windows(path)
 
 
-def build(root, dataset, environment, classes, workers=None):
-    """Read every capture of one environment into a flat, labelled window store."""
+def build(root, dataset, classes, workers=None):
+    """Read VPN and Non VPN captures into one labelled window store."""
     from multiprocessing import Pool
 
-    jobs = [job for job in captures(root, dataset) if job[0] == environment and job[1] in classes]
+    jobs = [job for job in captures(root, dataset) if job[1] in classes]
     with Pool(workers) as pool:
         rows = pool.map(_capture_job, sorted(jobs, key=lambda job: -job[2].stat().st_size), chunksize=1)
-    packets, lengths, labels, splits, names, flows = [], [], [], [], [], []
-    for _, category, name, items in sorted(rows, key=lambda row: (row[1], row[2])):
+    packets, lengths, labels, splits, names, flows, environments = [], [], [], [], [], [], []
+    for environment, category, name, items in sorted(rows, key=lambda row: (row[0], row[1], row[2])):
         for index, split, window in items:
             packets.append(window)
             lengths.append(len(window))
@@ -204,42 +207,182 @@ def build(root, dataset, environment, classes, workers=None):
             splits.append(SPLITS.index(split))
             names.append(name)
             flows.append(index)
+            environments.append(environment)
     if not packets:
-        raise ValueError(f'No {environment} captures of {classes} under {root}')
+        raise ValueError(f'No captures of {classes} under {root}')
     return dict(packets=np.concatenate(packets), offsets=np.concatenate(([0], np.cumsum(lengths))),
                 labels=np.asarray(labels), splits=np.asarray(splits), captures=np.asarray(names),
-                flows=np.asarray(flows), class_names=np.asarray(classes))
+                flows=np.asarray(flows), environments=np.asarray(environments), class_names=np.asarray(classes))
 
 
-def split_path(config, environment, split):
-    return Path(config['data']['root']) / environment / f'{split}.npz'
+def split_path(config, split):
+    root = Path(config['data']['root'])
+    if split == 'val' and not (root / 'val.parquet').exists() and (root / 'validation.parquet').exists():
+        return root / 'validation.parquet'
+    return root / f'{split}.parquet'
 
 
-def save(config, environment, store):
-    """Write one self-contained file per split: train.npz, val.npz and test.npz."""
+def _write_split(path, store):
+    """Store one window per row, with an ordered list of integer packet structs."""
+    packets = pa.StructArray.from_arrays(
+        [pa.array(store['packets'][:, index], type=pa.int64()) for index in range(3)],
+        names=['time_ns', 'direction', 'ip_bytes'])
+    table = pa.table({
+        'packets': pa.ListArray.from_arrays(pa.array(store['offsets'], type=pa.int32()), packets),
+        'label': pa.array(store['labels'], type=pa.int64()),
+        'capture': pa.array(store['captures'], type=pa.string()),
+        'flow': pa.array(store['flows'], type=pa.int64()),
+        'environment': pa.array(store['environments'], type=pa.string()),
+    }).replace_schema_metadata({'class_names': json.dumps(store['class_names'].tolist())})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(table, path, compression='zstd', row_group_size=256)
+
+
+def save(config, store):
+    """Write self-contained train.parquet, val.parquet and test.parquet files."""
     paths = []
     for index, split in enumerate(SPLITS):
         rows = np.flatnonzero(store['splits'] == index)
         lengths = np.diff(store['offsets'])[rows]
-        packets = np.concatenate([store['packets'][store['offsets'][r]:store['offsets'][r + 1]] for r in rows])
-        path = split_path(config, environment, split)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(path, packets=packets, offsets=np.concatenate(([0], np.cumsum(lengths))),
-                            labels=store['labels'][rows], captures=store['captures'][rows], flows=store['flows'][rows],
-                            class_names=store['class_names'])
+        packets = (np.concatenate([store['packets'][store['offsets'][r]:store['offsets'][r + 1]] for r in rows])
+                   if len(rows) else np.empty((0, 3), dtype=np.int64))
+        path = split_path(config, split)
+        _write_split(path, dict(packets=packets, offsets=np.concatenate(([0], np.cumsum(lengths))),
+                               labels=store['labels'][rows], captures=store['captures'][rows], flows=store['flows'][rows],
+                               environments=store['environments'][rows], class_names=store['class_names']))
         paths.append(path)
     return paths
 
 
-def load(config, environment, split):
-    """Return (windows, labels, class_names) of one prepared split."""
-    path = split_path(config, environment, split)
+def load(config, split):
+    """Return (windows, labels, class_names) of one prepared split.
+
+    `data.format` says how the split is stored; every format is returned as the
+    same (time_ns, direction, ip_bytes) windows:
+      packets  windows written by `save` (VNAT, CIC-ISCX)
+      wf       website-fingerprinting traces of Tor cell directions (DF, AWF)
+      cic_iot  one row per packet of CIC IoT captures, labelled by device
+    """
+    path = split_path(config, split)
     if not path.exists():
-        raise FileNotFoundError(f'{path} is missing; run packmorph-prepare first')
-    with np.load(path) as store:
-        data = {name: store[name] for name in store.files}
-    if tuple(data['class_names']) != tuple(config['data']['categories']):
-        raise ValueError(f'{path} was prepared for other categories; rerun packmorph-prepare')
-    offsets = data['offsets']
-    return ([data['packets'][offsets[i]:offsets[i + 1]] for i in range(len(data['labels']))],
-            data['labels'], tuple(data['class_names']))
+        raise FileNotFoundError(f'{path} is missing')
+    form = config['data'].get('format', 'packets')
+    if form == 'wf':
+        return wf_windows(path, config)
+    if form == 'cic_iot':
+        return cic_iot_windows(path, config)
+    table = pq.read_table(path)
+    metadata = table.schema.metadata or {}
+    if b'class_names' not in metadata:
+        raise ValueError(f'{path} has no class_names metadata')
+    classes = tuple(json.loads(metadata[b'class_names']))
+    if classes != tuple(config['data']['categories']):
+        raise ValueError(f'{path} was prepared for other categories')
+    windows = table['packets'].combine_chunks()
+    offsets = windows.offsets.to_numpy()
+    packets = np.column_stack([windows.values.field(name).to_numpy()
+                               for name in ('time_ns', 'direction', 'ip_bytes')])
+    labels = table['label'].combine_chunks().to_numpy()
+    return ([packets[offsets[i]:offsets[i + 1]] for i in range(len(labels))], labels, classes)
+
+
+# ---- Splits stored in other layouts ------------------------------------------
+TOR_CELL_BYTES = 512        # every Tor cell is a fixed-size 512-byte record
+CELL_INTERVAL_MS = 1.       # WF traces carry no times: cells are placed on this synthetic clock
+IOT_PROTOCOLS = (6, 17)     # TCP and UDP, as read_flows keeps
+
+
+def cell_clock(config):
+    """ns between cells on the WF traces' synthetic clock; None for datasets with measured times."""
+    if config['data'].get('format') != 'wf':
+        return None
+    return round(float(config['data'].get('cell_interval_ms', CELL_INTERVAL_MS)) * 1e6)
+
+
+def reclock(window, interval):
+    """What a classifier sees of a flow: the flow itself, or for WF traces its Tor cells on the clock.
+
+    WF traces have no measured times or sizes, so the classifiers learn from cell order and
+    direction on an evenly spaced clock. A Tor eavesdropper infers cells from the bytes of each burst
+    (consecutive packets in one direction), so a defended trace is read the same way: each burst
+    becomes round(bytes / 512) cells, at least one, put back on the clock. A dummy then takes slots
+    of its own instead of a half-interval gap no training trace has, and fragments or headers
+    added to a cell do not count as extra cells unless they add up to one. A clean trace is unchanged.
+    """
+    if interval is None:
+        return window
+    starts = np.flatnonzero(np.diff(window[:, 1], prepend=-1))
+    count = np.maximum(np.rint(np.add.reduceat(window[:, 2], starts) / TOR_CELL_BYTES).astype(np.int64), 1)
+    directions = np.repeat(window[starts, 1], count)
+    return np.column_stack([np.arange(len(directions), dtype=np.int64) * interval, directions,
+                            np.full(len(directions), TOR_CELL_BYTES, dtype=np.int64)])
+
+
+def _check_classes(path, classes, config):
+    if tuple(classes) != tuple(config['data']['categories']):
+        raise ValueError(f'{path} holds classes {list(classes)[:5]}..., not the configured categories')
+
+
+def wf_windows(path, config):
+    """Tor cell directions -> windows of fixed-size cells on a synthetic, evenly spaced clock.
+
+    Outgoing cells (+1) are direction 0, the client side; incoming (-1) are 1.
+    Sizes are exact; times are not measured, so timing features carry no signal
+    and FCT is in units of `data.cell_interval_ms`.
+    """
+    table = pq.read_table(path, columns=['direction', 'label'])
+    metadata = table.schema.metadata or {}
+    if b'class_names' not in metadata:
+        raise ValueError(f'{path} has no class_names metadata')
+    classes = tuple(json.loads(metadata[b'class_names']))
+    _check_classes(path, classes, config)
+    cells = table['direction'].combine_chunks()
+    offsets = cells.offsets.to_numpy()
+    values = cells.values.to_numpy()[offsets[0]:offsets[-1]]
+    offsets = offsets - offsets[0]
+    interval = cell_clock(config)
+    position = np.arange(len(values), dtype=np.int64) - np.repeat(offsets[:-1], np.diff(offsets))
+    packets = np.column_stack([position * interval, (values < 0).astype(np.int64),
+                               np.full(len(values), TOR_CELL_BYTES, dtype=np.int64)])
+    labels = table['label'].combine_chunks().to_numpy()
+    return [packets[offsets[i]:offsets[i + 1]] for i in range(len(labels))], labels, classes
+
+
+def cic_iot_windows(path, config):
+    """Per-packet CIC IoT rows -> windows of each capture's TCP/UDP flows, labelled by device.
+
+    The rows hold the destination address but not the source, so a flow is a
+    capture's packets sharing protocol and port pair. Direction 0 is the side
+    that sent the first packet: packets with the first packet's destination. Sizes are the IP total length. Flows on background ports are
+    skipped and flows are cut into windows as for the captures (`windows`),
+    of at most `data.window_packets` packets.
+    """
+    columns = ['CaptureFile', 'DeviceName', 'epoch_timestamp', 'protocol', 'source_port', 'dest_port',
+               'ip_dst_new', 'total_length']
+    data = {name: column.to_numpy(zero_copy_only=False) for name, column in
+            zip(columns, pq.read_table(path, columns=columns).columns)}
+    classes = tuple(config['data']['categories'])
+    limit = int(config['data'].get('window_packets', WINDOW_PACKETS))
+    index = {name: i for i, name in enumerate(classes)}
+    keep = np.isin(data['protocol'], IOT_PROTOCOLS) & np.isin(data['DeviceName'], classes)
+    data = {name: values[keep] for name, values in data.items()}
+    low = np.minimum(data['source_port'], data['dest_port'])
+    high = np.maximum(data['source_port'], data['dest_port'])
+    capture = np.unique(data['CaptureFile'], return_inverse=True)[1]
+    order = np.lexsort((data['epoch_timestamp'], high, low, data['protocol'], capture))
+    key = np.column_stack([capture, data['protocol'], low, high])[order]
+    starts = np.flatnonzero(np.r_[True, (key[1:] != key[:-1]).any(axis=1), True])
+    times = np.round(data['epoch_timestamp'][order] * 1e9).astype(np.int64)
+    result, labels = [], []
+    for start, end in zip(starts[:-1], starts[1:]):
+        if low[order[start]] in BACKGROUND_PORTS or high[order[start]] in BACKGROUND_PORTS:
+            continue
+        rows = order[start:end]
+        packets = np.column_stack([times[start:end], (data['ip_dst_new'][rows] != data['ip_dst_new'][rows[0]]),
+                                   data['total_length'][rows]]).astype(np.int64)
+        for window in windows(packets, limit):
+            result.append(window)
+            labels.append(index[data['DeviceName'][rows[0]]])
+    if not result:
+        raise ValueError(f'{path}: no flow of {MIN_PACKETS}+ packets from the configured devices')
+    return result, np.asarray(labels, dtype=np.int64), classes

@@ -1,4 +1,10 @@
-"""Traffic classifier (the adversary): an MLP over flow-window statistics."""
+"""Traffic classifiers over flow statistics, in two roles.
+
+The attacker's classifier is the one every result is scored against. A defender
+does not have it, so obfuscators that need a classifier are fitted on, and
+settings are chosen with, the surrogate: a different network trained by the
+defender on the same training flows.
+"""
 import json
 import os
 from pathlib import Path
@@ -9,12 +15,17 @@ import numpy as np
 from . import dataset
 
 
-def artifact(config, environment):
-    return Path(config['output_dir']) / 'classifier' / environment.lower().replace(' ', '-')
+ROLES = {'attacker': dict(hidden=(256, 128), dropout=.3, seed=0),
+         'surrogate': dict(hidden=(64,), dropout=0., seed=1)}
 
 
-def matrix(windows):
-    return np.log1p(np.asarray([dataset.features(window) for window in windows], dtype=np.float32))
+def artifact(config, role):
+    return Path(config['output_dir']) / 'classifier' / role
+
+
+def matrix(windows, clock=None):
+    """log1p flow statistics of what a classifier sees of each window (dataset.reclock)."""
+    return np.log1p(np.asarray([dataset.features(dataset.reclock(window, clock)) for window in windows], dtype=np.float32))
 
 
 def scores(labels, predicted, classes):
@@ -25,48 +36,52 @@ def scores(labels, predicted, classes):
 
 
 class Classifier:
-    def __init__(self, model, mean, scale, classes):
-        self.model, self.mean, self.scale, self.classes = model, mean, scale, classes
+    def __init__(self, model, mean, scale, classes, clock=None):
+        self.model, self.mean, self.scale, self.classes, self.clock = model, mean, scale, classes, clock
 
     def predict(self, windows):
-        return self.model.predict((matrix(windows) - self.mean) / self.scale, batch_size=1024, verbose=0).argmax(axis=1)
+        return self.model.predict((matrix(windows, self.clock) - self.mean) / self.scale, batch_size=1024, verbose=0).argmax(axis=1)
 
     def export(self):
         """Plain arrays for query-only use without TensorFlow (see `probabilities`)."""
-        return dict(weights=self.model.get_weights(), mean=self.mean, scale=self.scale)
+        return dict(weights=self.model.get_weights(), mean=self.mean, scale=self.scale, clock=self.clock)
 
     @classmethod
-    def load(cls, config, environment):
+    def load(cls, config, role):
         import tensorflow as tf
 
-        path = artifact(config, environment)
+        path = artifact(config, role)
         if not (path / 'model.keras').exists():
             raise FileNotFoundError(f'{path} has no classifier; run packmorph-classifier first')
         with np.load(path / 'scaler.npz') as scaler:
             return cls(tf.keras.models.load_model(path / 'model.keras'), scaler['mean'], scaler['scale'],
-                       tuple(config['data']['categories']))
+                       tuple(config['data']['categories']), dataset.cell_clock(config))
 
 
-def train(config, environment, epochs=60):
+def train(config, role, epochs=60):
     """Class-weighted training; the epoch with the best validation balanced accuracy is kept."""
     import tensorflow as tf
 
-    seed = config['model']['split_seed']
+    shape = ROLES[role]
+    seed = config['model']['split_seed'] + shape['seed']
     parts = {}
     for split in dataset.SPLITS:
-        windows, labels, classes = dataset.load(config, environment, split)
-        parts[split] = matrix(windows), labels
+        windows, labels, classes = dataset.load(config, split)
+        parts[split] = matrix(windows, dataset.cell_clock(config)), labels
     x, y = parts['train']
-    mean, scale = x.mean(axis=0), x.std(axis=0) + 1e-6
+    # A feature with one value in every training flow (cell sizes and the synthetic clock of the
+    # WF traces) carries no signal: an infinite scale zeroes it, so the attacker neither learns from it
+    # nor reacts when a defence moves it, instead of seeing a shift of millions of standard deviations.
+    mean = x.mean(axis=0)
+    scale = np.where(x.min(axis=0) == x.max(axis=0), np.inf, x.std(axis=0) + 1e-6)
     weights = 1 / np.bincount(y, minlength=len(classes))[y]
     tf.keras.utils.set_random_seed(seed)
-    model = tf.keras.Sequential([
-        tf.keras.Input((x.shape[1],)),
-        tf.keras.layers.Dense(256, activation='relu'), tf.keras.layers.Dropout(.3),
-        tf.keras.layers.Dense(128, activation='relu'), tf.keras.layers.Dropout(.3),
-        tf.keras.layers.Dense(len(classes))])
+    layers = [tf.keras.Input((x.shape[1],))]
+    for units in shape['hidden']:
+        layers += [tf.keras.layers.Dense(units, activation='relu'), tf.keras.layers.Dropout(shape['dropout'])]
+    model = tf.keras.Sequential([*layers, tf.keras.layers.Dense(len(classes))])
     model.compile(tf.keras.optimizers.Adam(1e-3), tf.keras.losses.SparseCategoricalCrossentropy(from_logits=True))
-    classifier, best = Classifier(model, mean, scale, classes), (-1., None)
+    classifier, best = Classifier(model, mean, scale, classes, dataset.cell_clock(config)), (-1., None)
     vx, vy = parts['val']
     for _ in range(epochs):
         model.fit((x - mean) / scale, y, sample_weight=weights / weights.mean(), epochs=1, batch_size=256, verbose=0)
@@ -77,7 +92,7 @@ def train(config, environment, epochs=60):
     model.set_weights(best[1])
     report = {split: scores(labels, model.predict((features - mean) / scale, batch_size=1024, verbose=0).argmax(axis=1), classes)
               for split, (features, labels) in parts.items()}
-    path = artifact(config, environment)
+    path = artifact(config, role)
     path.mkdir(parents=True, exist_ok=True)
     model.save(path / 'model.keras')
     np.savez(path / 'scaler.npz', mean=mean, scale=scale)
@@ -87,7 +102,7 @@ def train(config, environment, epochs=60):
 
 def probabilities(exported, windows):
     """Class probabilities from exported classifier arrays: the black-box query interface."""
-    x = (matrix(windows) - exported['mean']) / exported['scale']
+    x = (matrix(windows, exported.get('clock')) - exported['mean']) / exported['scale']
     weights = exported['weights']
     for index in range(0, len(weights), 2):
         x = x @ weights[index] + weights[index + 1]

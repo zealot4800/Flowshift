@@ -1,10 +1,6 @@
 output_dir: ../experiments/VNAT
 data:
-  root: ../dataset/VNAT
-  schema: cic-pkl-v1
-  environments:
-  - Non VPN
-  - VPN
+  root: ../dataset/ETC/vnat
   categories:
   - Streaming
   - VoIP
@@ -31,28 +27,26 @@ model:
   support_per_class: 5
   calibration_support_per_class: 100
   features:
-    Non VPN: &id001
-    - fwd_iat_std
-    - flow_iat_mean
-    - bwd_iat_std
-    - pkt_len_min
-    - pkt_len_max
-    - pkt_len_mean
-    - pkt_len_std
-    - fwd_pkt_len_mean
-    - fwd_pkt_len_std
-    - bwd_pkt_len_mean
-    - bwd_pkt_len_std
-    - fwd_pkt_len_max
-    - bwd_pkt_len_max
-    - flow_pkts_s
-    - fwd_pkts_s
-    - bwd_pkts_s
-    - flow_byts_s
-    - fwd_pkts_b_avg
-    - subflow_fwd_pkts
-    - subflow_bwd_pkts
-    VPN: *id001
+  - fwd_iat_std
+  - flow_iat_mean
+  - bwd_iat_std
+  - pkt_len_min
+  - pkt_len_max
+  - pkt_len_mean
+  - pkt_len_std
+  - fwd_pkt_len_mean
+  - fwd_pkt_len_std
+  - bwd_pkt_len_mean
+  - bwd_pkt_len_std
+  - fwd_pkt_len_max
+  - bwd_pkt_len_max
+  - flow_pkts_s
+  - fwd_pkts_s
+  - bwd_pkts_s
+  - flow_byts_s
+  - fwd_pkts_b_avg
+  - subflow_fwd_pkts
+  - subflow_bwd_pkts
 obfuscation:
   blanket:
     iterations: 60
@@ -73,29 +67,15 @@ obfuscation:
     dummy_bytes: 512
   packmorph:
     epoch_ms: 50
-    divergence_threshold: 0.9
+    hidden_share: 0.9
     fit_flows_per_class: 64
-  minos:  
-    front_window: 1000
+  minos:
     insertion_probability: 0.6
-    padding_max_bytes: 0
-    dummy_bytes: 64
-    environments:
-      Non VPN:
-        front_window: 500
-        padding_max_bytes: 32
-        dummy_bytes: 1500
-      VPN:
-        front_window: 500
   securitas:
-    iterations: 120
+    iterations: 200
     population: 32
-    batch_size: 64
+    batch_size: 256  # the paper's batch
     byte_penalty: 1.0
     similarity_reward: 1.0
     fragment_probability: 0.7
     icmp_probability: 0.48
-    environments:
-      Non VPN:
-        population: 16
-        fake_copies: 8

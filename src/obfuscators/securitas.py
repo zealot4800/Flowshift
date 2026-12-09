@@ -1,7 +1,7 @@
 """Securitas (NSDI'26) applied to packet traces.
 
 Following the paper, one strategy a = (a_1, ..., a_n) with a_i in [0, M] is
-learned per environment and applied to every session by packet number
+learned per dataset and applied to every session by packet number
 (Algorithm 1). For an outbound packet p_i with a_i > 0, either p_i is split
 into two IP fragments, the first of a_i bytes (probability Pr, fixed per
 position by a fixed seed), or a fake small-TTL packet of a_i bytes is inserted
@@ -11,19 +11,26 @@ possible falls back to a fake packet. Nothing is delayed.
 
 The strategy is produced by an LSTM agent (32 hidden units) trained with the
 policy gradient on  Confidence(f'(p^)) + ByteRatio(p, p^) + Similar(p, p^),
-where f' is a proxy classifier, not the attacker's (Section 5.2). Here f' is a
-separate one-hidden-layer network fitted on the same training flows.
+where f' is a proxy classifier, not the attacker's (Section 5.2): here, the
+defender's surrogate. The reward is one number for a whole sequence of up to
+5000 actions, and it varies far more between flows (some are always
+recognised, some never) than between strategies. So every flow of a batch is
+shaped by ROLLOUTS sampled strategies, and each strategy is judged against the
+others on the same flow (a leave-one-out baseline), with the advantages
+scaled to unit spread. That leaves the objective unchanged and removes the
+flow-to-flow variance.
 """
 import numpy as np
 
-from . import cached
+from . import DEFENDER, cached, defender_classifier
 from .. import dataset
 from ..classifier import matrix, probabilities
 from ..config import policy_parameters
 
 MAX_BYTES = 88                # M
 IP_HEADER, MIN_PACKET, ICMP_BYTES = 20, 28, 56
-VERSION = 'securitas-v1'
+VERSION = 'securitas-v2'
+ROLLOUTS = 4                  # strategies sampled per flow in a batch
 
 
 class Securitas:
@@ -34,10 +41,10 @@ class Securitas:
 
     def apply(self, trace, rng, label=None, strategy=None):
         strategy = self.strategy if strategy is None else strategy
-        n, steps = len(trace), np.arange(len(trace)) % len(strategy)
-        action = np.where(trace[:, 1] == 0, strategy[steps], 0)             # outbound packets only
+        n = len(trace)
+        action = np.where(trace[:, 1] == 0, strategy[:n], 0)                # outbound packets only
         first = IP_HEADER + (action - IP_HEADER) // 8 * 8                   # fragment offsets are multiples of 8
-        split = self.split[steps] & (action >= MIN_PACKET) & (first < trace[:, 2] - IP_HEADER)
+        split = self.split[:n] & (action >= MIN_PACKET) & (first < trace[:, 2] - IP_HEADER)
         fake = (action > 0) & ~split
         rows = np.flatnonzero(split)
         head = trace[rows].copy()
@@ -62,28 +69,14 @@ class Securitas:
         return observed[order], source[order]
 
 
-def _proxy(features, labels, classes, seed):
-    """f': a classifier other than the attacker's, as exported arrays."""
-    import tensorflow as tf
-
-    mean, scale = features.mean(axis=0), features.std(axis=0) + 1e-6
-    weights = 1 / np.bincount(labels, minlength=classes)[labels]
-    tf.keras.utils.set_random_seed(seed + 1)
-    model = tf.keras.Sequential([tf.keras.Input((features.shape[1],)), tf.keras.layers.Dense(64, activation='tanh'),
-                                 tf.keras.layers.Dense(classes)])
-    model.compile(tf.keras.optimizers.Adam(1e-3), tf.keras.losses.SparseCategoricalCrossentropy(from_logits=True))
-    model.fit((features - mean) / scale, labels, sample_weight=weights / weights.mean(), epochs=15, batch_size=256, verbose=0)
-    return dict(weights=model.get_weights(), mean=mean, scale=scale)
-
-
-def fit(config, environment, parameters, length):
+def fit(config, parameters, length):
     import tensorflow as tf
 
     seed = config['model']['split_seed']
     rng = np.random.default_rng(seed)
-    windows, labels, classes = dataset.load(config, environment, 'train')
-    original = matrix(windows)
-    proxy = _proxy(original, labels, len(classes), seed)
+    windows, labels, classes = dataset.load(config, 'train')
+    proxy = defender_classifier(config).export()
+    original = matrix(windows, proxy['clock'])
     shaper = Securitas(np.zeros(length, dtype=np.int64), parameters['fragment_probability'], parameters['icmp_probability'], seed)
 
     tf.keras.utils.set_random_seed(seed)
@@ -116,34 +109,36 @@ def fit(config, environment, parameters, length):
         variables = embed.trainable_variables + cell.trainable_variables + head.trainable_variables
         optimizer.apply_gradients(zip(tape.gradient(loss, variables), variables))
 
-    per_class = max(1, parameters['batch_size'] // len(classes))
-    baseline = None
+    per_class = max(1, parameters['batch_size'] // (ROLLOUTS * len(classes)))
     for iteration in range(parameters['iterations']):
-        rows = np.concatenate([rng.choice(np.flatnonzero(labels == c), per_class) for c in range(len(classes))])
+        rows = np.repeat(np.concatenate([rng.choice(np.flatnonzero(labels == c), per_class) for c in range(len(classes))]),
+                         ROLLOUTS)
         actions = sample(tf.constant(len(rows)), tf.constant(False)).numpy()
         shaped = [shaper.apply(windows[r], rng, strategy=a)[0] for r, a in zip(rows, actions)]
         confidence = probabilities(proxy, shaped)[np.arange(len(rows)), labels[rows]]
         byte_ratio = np.asarray([s[:, 2].sum() / windows[r][:, 2].sum() - 1 for s, r in zip(shaped, rows)])
-        distance = np.linalg.norm((matrix(shaped) - original[rows]) / proxy['scale'], axis=1) / np.sqrt(original.shape[1])
+        distance = np.linalg.norm((matrix(shaped, proxy['clock']) - original[rows]) / proxy['scale'], axis=1) / np.sqrt(original.shape[1])
         loss = confidence + parameters['byte_penalty'] * byte_ratio + parameters['similarity_reward'] / (1 + distance)
-        baseline = loss.mean() if baseline is None else .9 * baseline + .1 * loss.mean()
+        group = loss.reshape(-1, ROLLOUTS)                                  # the rollouts of one flow
+        advantage = (group - (group.sum(axis=1, keepdims=True) - group) / (ROLLOUTS - 1)).ravel()
+        advantage /= advantage.std() + 1e-8
         used = np.zeros(actions.shape, dtype=np.float32)
         for index, r in enumerate(rows):                                    # only actions that touched a packet
             count = min(length, len(windows[r]))
             used[index, :count] = windows[r][:count, 1] == 0
-        update(tf.constant(actions), tf.constant((loss - baseline).astype(np.float32)), tf.constant(used))
+        update(tf.constant(actions), tf.constant(advantage.astype(np.float32)), tf.constant(used))
         if (iteration + 1) % 20 == 0:
-            print(f'  securitas {environment} step {iteration + 1}: proxy confidence {confidence.mean():.2f}, '
+            print(f'  securitas step {iteration + 1}: proxy confidence {confidence.mean():.2f}, '
                   f'extra bytes {byte_ratio.mean():+.1%}', flush=True)
     return sample(tf.constant(1), tf.constant(True)).numpy()[0].tolist()   # a* = LSTM(0, 0)
 
 
-def candidates(config, environment, link_bps, flows):
-    parameters = {k: v for k, v in policy_parameters(config, environment, 'securitas').items()
+def candidates(config, link_bps):
+    parameters = {k: v for k, v in policy_parameters(config, 'securitas').items()
                   if k in ('iterations', 'batch_size', 'byte_penalty', 'similarity_reward', 'fragment_probability', 'icmp_probability')}
-    signature = dict(version=VERSION, parameters=parameters, length=dataset.WINDOW_PACKETS)
-    strategy = cached(config, environment, 'securitas', signature,
-                      lambda: fit(config, environment, parameters, dataset.WINDOW_PACKETS))
+    signature = dict(version=VERSION, classifier=DEFENDER, parameters=parameters, length=dataset.WINDOW_PACKETS)
+    strategy = cached(config, 'securitas', signature,
+                      lambda: fit(config, parameters, dataset.WINDOW_PACKETS))
     label = f'{int(np.count_nonzero(strategy))} of {len(strategy)} positions active, Pr {parameters["fragment_probability"]}'
     return {label: Securitas(strategy, parameters['fragment_probability'], parameters['icmp_probability'],
                              config['model']['split_seed'])}

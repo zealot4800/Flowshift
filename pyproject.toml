@@ -10,16 +10,17 @@ license = { file = "LICENSE" }
 requires-python = ">=3.12,<3.14"
 dependencies = [
   "numpy>=1.24,<2",
+  "pyarrow>=15,<26",
   "scipy>=1.15,<2",
   "PyYAML>=6",
   "tensorflow>=2.15,<2.21",
+  "keras<3.16",  # 3.16 calls np.array(copy=None), which needs NumPy 2
 ]
 
 [project.optional-dependencies]
 replay = ["scapy>=2.5,<3"]
 
 [project.scripts]
-packmorph-prepare = "scripts.prepare:main"
 packmorph-classifier = "scripts.classifier:main"
 packmorph-compare = "scripts.compare:main"
 
