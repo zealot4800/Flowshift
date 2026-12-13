@@ -90,10 +90,8 @@ obfuscation:
   minos:
     insertion_probability: 0.6
   securitas:
-    # Paper defaults and released-code settings (github.com/xgr19/Securitas): actions 0, 8, ..., 88 B (M = 88),
-    # loss weights 0.6 confidence, 0.2 bandwidth, 0.2 distance, Pr 0.7, ICMP 0.48, Adam 1e-3, batch 256.
-    iterations: 4000          # policy updates at most; training stops once validation stops improving
-    batch_size: 256           # sequences per update: 64 flows x 4 rollouts
+    iterations: 4000          
+    batch_size: 256           
     rollouts: 4
     learning_rate: 0.001
     confidence_weight: 0.6
@@ -101,5 +99,5 @@ obfuscation:
     similarity_reward: 0.2
     fragment_probability: 0.7
     icmp_probability: 0.48
-    validation_interval: 50   # updates between checks of the greedy strategy a* on validation flows
-    patience: 20              # checks without a better a* before stopping
+    validation_interval: 50   
+    patience: 20              
