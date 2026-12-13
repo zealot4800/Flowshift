@@ -13,7 +13,7 @@ set -uo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
 datasets=("$@")
-[[ ${#datasets[@]} -eq 0 ]] && datasets=(iot-sentinel cic-iot cic-iscx vnat df awf)
+[[ ${#datasets[@]} -eq 0 ]] && datasets=(iot-sentinel cic-iot vnat df awf)
 
 if [[ -z "${PACKMORPH_CAPPED:-}" ]]; then
   export PACKMORPH_CAPPED=1

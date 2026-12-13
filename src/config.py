@@ -4,8 +4,7 @@ from pathlib import Path
 import yaml
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / 'configs'
-DATASET_CONFIGS = {'vnat': CONFIG_DIR / 'vnat.yaml', 'cic-iscx': CONFIG_DIR / 'iscx.yaml',
-                   'cic-iot': CONFIG_DIR / 'cic-iot.yaml',
+DATASET_CONFIGS = {'vnat': CONFIG_DIR / 'vnat.yaml', 'cic-iot': CONFIG_DIR / 'cic-iot.yaml',
                    'iot-sentinel': CONFIG_DIR / 'iot-sentinel.yaml', 'df': CONFIG_DIR / 'df.yaml', 'awf': CONFIG_DIR / 'awf.yaml'}
 FORMATS = ('packets', 'wf', 'cic_iot')  # how a dataset's splits are stored; see dataset.load
 

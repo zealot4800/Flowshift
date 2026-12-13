@@ -1,0 +1,347 @@
+{
+  "datasets": {
+    "vnat": {
+      "baseline_accuracy": 0.9875385279688652,
+      "classes": 5,
+      "link_mbps": 100.0,
+      "rows": [
+        {
+          "method": "packmorph",
+          "accuracy": 0.16116974994914002,
+          "bandwidth_overhead": 0.12775389607422624,
+          "fct_overhead": 0.0045201734725574165,
+          "gain": 1.049305841773871,
+          "efficiency": 0.9267242534255664,
+          "rank": 1
+        },
+        {
+          "method": "minos",
+          "accuracy": 0.3858271055305541,
+          "bandwidth_overhead": 0.24296392552560714,
+          "fct_overhead": 0.006783387408300804,
+          "gain": 0.7640406165145731,
+          "efficiency": 0.6113560786307359,
+          "rank": 2
+        },
+        {
+          "method": "minipatch",
+          "accuracy": 0.34686233263235416,
+          "bandwidth_overhead": 0.39908178305677106,
+          "fct_overhead": 0.0037302637415223545,
+          "gain": 0.8135172725947444,
+          "efficiency": 0.579918938143905,
+          "rank": 3
+        },
+        {
+          "method": "blanket",
+          "accuracy": 0.2235294117647059,
+          "bandwidth_overhead": 1.286034178983971,
+          "fct_overhead": 0.014204594822512231,
+          "gain": 0.9701228436081847,
+          "efficiency": 0.42174875697917447,
+          "rank": 4
+        },
+        {
+          "method": "securitas",
+          "accuracy": 0.7394845553250972,
+          "bandwidth_overhead": 0.018767337003756334,
+          "fct_overhead": 0.0005419322367702709,
+          "gain": 0.3149737617072808,
+          "efficiency": 0.3090070611660025,
+          "rank": 5
+        },
+        {
+          "method": "ditto",
+          "accuracy": 0.2,
+          "bandwidth_overhead": 7.16487575579812,
+          "fct_overhead": 30.39353875858042,
+          "gain": 1.0,
+          "efficiency": 0.025934676324076998,
+          "rank": 6
+        }
+      ]
+    },
+    "cic-iot": {
+      "baseline_accuracy": 0.8418282015568499,
+      "classes": 16,
+      "link_mbps": 100.0,
+      "rows": [
+        {
+          "method": "packmorph",
+          "accuracy": 0.060327697867446864,
+          "bandwidth_overhead": 0.22811558936532406,
+          "fct_overhead": 1.8608088615909063e-05,
+          "gain": 1.0027874034690565,
+          "efficiency": 0.8165128904870065,
+          "rank": 1
+        },
+        {
+          "method": "securitas",
+          "accuracy": 0.17905163081372258,
+          "bandwidth_overhead": 0.049249940681567586,
+          "fct_overhead": 9.56024999711347e-06,
+          "gain": 0.8504460244337502,
+          "efficiency": 0.8105202037043249,
+          "rank": 2
+        },
+        {
+          "method": "minos",
+          "accuracy": 0.13720781596082632,
+          "bandwidth_overhead": 0.5344794705282445,
+          "fct_overhead": 9.045479403050314e-05,
+          "gain": 0.9041381848987579,
+          "efficiency": 0.589180180048739,
+          "rank": 3
+        },
+        {
+          "method": "minipatch",
+          "accuracy": 0.08713102235180273,
+          "bandwidth_overhead": 0.8081060743518649,
+          "fct_overhead": 5.91402095441972e-18,
+          "gain": 0.968394545067665,
+          "efficiency": 0.5355850294429194,
+          "rank": 4
+        },
+        {
+          "method": "blanket",
+          "accuracy": 0.20256377683969146,
+          "bandwidth_overhead": 1.9573111832932342,
+          "fct_overhead": 0.025837962766333888,
+          "gain": 0.8202762628634654,
+          "efficiency": 0.27496991357169176,
+          "rank": 5
+        },
+        {
+          "method": "ditto",
+          "accuracy": 0.0625,
+          "bandwidth_overhead": 11.59993856391158,
+          "fct_overhead": 2.0715448463190596,
+          "gain": 1.0,
+          "efficiency": 0.06815943364681756,
+          "rank": 6
+        }
+      ]
+    },
+    "iot-sentinel": {
+      "baseline_accuracy": 0.95375,
+      "classes": 20,
+      "link_mbps": 100.0,
+      "rows": [
+        {
+          "method": "packmorph",
+          "accuracy": 0.1825,
+          "bandwidth_overhead": 0.22539685386217462,
+          "fct_overhead": 3.0353234981344144e-07,
+          "gain": 0.8533886583679116,
+          "efficiency": 0.696418016981867,
+          "rank": 1
+        },
+        {
+          "method": "minipatch",
+          "accuracy": 0.20625,
+          "bandwidth_overhead": 0.4708394389996878,
+          "fct_overhead": 2.1769078914218755e-17,
+          "gain": 0.8271092669432919,
+          "efficiency": 0.5623382437350237,
+          "rank": 2
+        },
+        {
+          "method": "securitas",
+          "accuracy": 0.57625,
+          "bandwidth_overhead": 0.05756073867404002,
+          "fct_overhead": 2.7550607743977516e-08,
+          "gain": 0.4177040110650069,
+          "efficiency": 0.3949692768540904,
+          "rank": 3
+        },
+        {
+          "method": "minos",
+          "accuracy": 0.275,
+          "bandwidth_overhead": 1.317801741869105,
+          "fct_overhead": 8.981058142666561e-07,
+          "gain": 0.7510373443983402,
+          "efficiency": 0.3240298942823135,
+          "rank": 4
+        },
+        {
+          "method": "blanket",
+          "accuracy": 0.1,
+          "bandwidth_overhead": 2.1044957357544014,
+          "fct_overhead": 0.0004964160113123199,
+          "gain": 0.9446749654218535,
+          "efficiency": 0.30424391407387164,
+          "rank": 5
+        },
+        {
+          "method": "ditto",
+          "accuracy": 0.05,
+          "bandwidth_overhead": 3.417704640520725,
+          "fct_overhead": 1.4617511600985882,
+          "gain": 1.0,
+          "efficiency": 0.1700837686193108,
+          "rank": 6
+        }
+      ]
+    },
+    "df": {
+      "baseline_accuracy": 0.64125,
+      "classes": 96,
+      "link_mbps": 100.0,
+      "rows": [
+        {
+          "method": "minipatch",
+          "accuracy": 0.03916666666666666,
+          "bandwidth_overhead": 0.06692867645805466,
+          "fct_overhead": 9.344377123928401e-18,
+          "gain": 0.9544253632760897,
+          "efficiency": 0.8945540450225327,
+          "rank": 1
+        },
+        {
+          "method": "minos",
+          "accuracy": 0.03291666666666667,
+          "bandwidth_overhead": 0.11730937789608066,
+          "fct_overhead": 2.8984086385483444e-06,
+          "gain": 0.9643328929986789,
+          "efficiency": 0.8630826971560821,
+          "rank": 2
+        },
+        {
+          "method": "blanket",
+          "accuracy": 0.04583333333333334,
+          "bandwidth_overhead": 0.08102611305940055,
+          "fct_overhead": 0.06817117747265276,
+          "gain": 0.9438573315719947,
+          "efficiency": 0.8213187929942032,
+          "rank": 3
+        },
+        {
+          "method": "packmorph",
+          "accuracy": 0.2520833333333334,
+          "bandwidth_overhead": 0.06033469608927621,
+          "fct_overhead": 2.9067891853052733e-07,
+          "gain": 0.6169088507265521,
+          "efficiency": 0.5818056165503268,
+          "rank": 4
+        },
+        {
+          "method": "ditto",
+          "accuracy": 0.010416666666666666,
+          "bandwidth_overhead": 3.2737304793509727,
+          "fct_overhead": 0.63375087617184,
+          "gain": 1.0,
+          "efficiency": 0.2037705143544995,
+          "rank": 5
+        },
+        {
+          "method": "securitas",
+          "accuracy": 0.5908333333333333,
+          "bandwidth_overhead": 0.004821007075744649,
+          "fct_overhead": 4.6715725642891097e-07,
+          "gain": 0.07992073976221928,
+          "efficiency": 0.07953725294657368,
+          "rank": 6
+        }
+      ]
+    },
+    "awf": {
+      "baseline_accuracy": 0.6444,
+      "classes": 100,
+      "link_mbps": 100.0,
+      "rows": [
+        {
+          "method": "minipatch",
+          "accuracy": 0.0116,
+          "bandwidth_overhead": 0.13003629026615388,
+          "fct_overhead": 4.410280345847113e-05,
+          "gain": 0.9974779319041616,
+          "efficiency": 0.882661037233585,
+          "rank": 1
+        },
+        {
+          "method": "minos",
+          "accuracy": 0.0408,
+          "bandwidth_overhead": 0.09299998549262364,
+          "fct_overhead": 3.157254762196349e-06,
+          "gain": 0.9514501891551072,
+          "efficiency": 0.8704917231651599,
+          "rank": 2
+        },
+        {
+          "method": "blanket",
+          "accuracy": 0.013999999999999999,
+          "bandwidth_overhead": 0.1495756720798866,
+          "fct_overhead": 0.00865903511199174,
+          "gain": 0.9936948297604036,
+          "efficiency": 0.8579390891934164,
+          "rank": 3
+        },
+        {
+          "method": "packmorph",
+          "accuracy": 0.1516,
+          "bandwidth_overhead": 0.041674685308688085,
+          "fct_overhead": 1.1048856124067807e-06,
+          "gain": 0.776796973518285,
+          "efficiency": 0.7457185631369926,
+          "rank": 4
+        },
+        {
+          "method": "securitas",
+          "accuracy": 0.4804,
+          "bandwidth_overhead": 0.004433094740485504,
+          "fct_overhead": 3.6342417423149697e-07,
+          "gain": 0.2585119798234552,
+          "efficiency": 0.2573709365434903,
+          "rank": 5
+        },
+        {
+          "method": "ditto",
+          "accuracy": 0.01,
+          "bandwidth_overhead": 3.515638373987581,
+          "fct_overhead": 0.6515102018333776,
+          "gain": 1.0,
+          "efficiency": 0.19353033599215202,
+          "rank": 6
+        }
+      ]
+    }
+  },
+  "overall": [
+    {
+      "method": "packmorph",
+      "datasets": 5,
+      "mean_efficiency": 0.753435868116352,
+      "mean_rank": 2.2
+    },
+    {
+      "method": "minipatch",
+      "datasets": 5,
+      "mean_efficiency": 0.6910114587155931,
+      "mean_rank": 2.2
+    },
+    {
+      "method": "minos",
+      "datasets": 5,
+      "mean_efficiency": 0.651628114656606,
+      "mean_rank": 2.6
+    },
+    {
+      "method": "blanket",
+      "datasets": 5,
+      "mean_efficiency": 0.5360440933624715,
+      "mean_rank": 4.0
+    },
+    {
+      "method": "securitas",
+      "datasets": 5,
+      "mean_efficiency": 0.37028094624289637,
+      "mean_rank": 4.2
+    },
+    {
+      "method": "ditto",
+      "datasets": 5,
+      "mean_efficiency": 0.13229574578737138,
+      "mean_rank": 5.8
+    }
+  ]
+}

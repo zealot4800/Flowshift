@@ -14,15 +14,6 @@ import pyarrow.parquet as pq
 
 LINK_OFFSETS = {1: 14, 113: 16, 276: 20, 12: 0, 101: 0, 228: 0, 229: 0}
 
-# Service category of each capture, by case-insensitive file-name prefix.
-ISCX_CATEGORIES = {
-    'CHAT': ('aim_chat', 'aimchat', 'facebook_chat', 'facebookchat', 'hangouts_chat', 'hangout_chat',
-             'icq_chat', 'icqchat', 'skype_chat', 'gmailchat'),
-    'STREAMING': ('netflix', 'spotify', 'vimeo', 'youtube'),
-    'FT': ('ftps', 'sftp', 'scp', 'skype_file', 'skype_files'),
-    'VOIP': ('facebook_audio', 'hangouts_audio', 'skype_audio', 'voipbuster'),
-}
-
 
 def read_flows(path):
     """Group the TCP/UDP packets of one capture into bidirectional 5-tuple flows."""
@@ -83,21 +74,12 @@ def read_flows(path):
     return result
 
 
-def captures(root, dataset):
-    """Yield (environment, category, path) for every labelled capture under `root`."""
+def captures(root):
+    """Yield (environment, category, path) for every capture under `root`, laid out as
+    VNAT's <environment>/<category>/<capture>."""
     root = Path(root).expanduser()
-    paths = sorted(p for pattern in ('*.pcap', '*.pcapng') for p in root.rglob(pattern))
-    for path in paths:
-        if dataset == 'vnat':
-            yield path.parent.parent.name, path.parent.name, path
-            continue
-        stem = path.stem.lower()
-        environment = 'VPN' if stem.startswith('vpn_') else 'Non VPN'
-        stem = stem.removeprefix('vpn_')
-        for category, prefixes in ISCX_CATEGORIES.items():
-            if stem.startswith(prefixes):
-                yield environment, category, path
-                break
+    for path in sorted(p for pattern in ('*.pcap', '*.pcapng') for p in root.rglob(pattern)):
+        yield path.parent.parent.name, path.parent.name, path
 
 
 # ---- Flow windows, features and splits -------------------------------------
@@ -191,11 +173,11 @@ def _capture_job(job):
     return environment, category, path.name, capture_windows(path)
 
 
-def build(root, dataset, classes, workers=None):
+def build(root, classes, workers=None):
     """Read VPN and Non VPN captures into one labelled window store."""
     from multiprocessing import Pool
 
-    jobs = [job for job in captures(root, dataset) if job[1] in classes]
+    jobs = [job for job in captures(root) if job[1] in classes]
     with Pool(workers) as pool:
         rows = pool.map(_capture_job, sorted(jobs, key=lambda job: -job[2].stat().st_size), chunksize=1)
     packets, lengths, labels, splits, names, flows, environments = [], [], [], [], [], [], []
@@ -259,7 +241,7 @@ def load(config, split):
 
     `data.format` says how the split is stored; every format is returned as the
     same (time_ns, direction, ip_bytes) windows:
-      packets  windows written by `save` (VNAT, CIC-ISCX)
+      packets  windows written by `save` (VNAT, IoT Sentinel)
       wf       website-fingerprinting traces of Tor cell directions (DF, AWF)
       cic_iot  one row per packet of CIC IoT captures, labelled by device
     """

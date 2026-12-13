@@ -19,9 +19,13 @@ action, trained with the policy gradient to minimise (Section 5.2)
 
 with the released code's weights 0.6, 0.2, 0.2 and its sign: distance from the
 original flow is rewarded, for transfer to unseen attackers. f' is the
-defender's surrogate, never the attacker's classifier. a* is the agent's greedy
-output LSTM(0, 0) at the checkpoint whose a* does best on validation flows with
-the surrogate, as the released code keeps its best checkpoint.
+defender's surrogate, never the attacker's classifier. As the released code
+keeps its best checkpoint, a* is the best of the candidates taken at each
+checkpoint on validation flows with the surrogate. The candidates are the
+agent's greedy output LSTM(0, 0) and SAMPLES strategies drawn from it: a* is
+applied by position to every flow, so one drawn sequence shapes each flow as
+the trained, stochastic agent does, while the greedy output collapses an agent
+that mixes sizes into one size everywhere.
 
 Two changes to the released training make the gradient usable on flows of up
 to 5000 packets, where the loss is one number per flow and varies far more
@@ -53,7 +57,8 @@ IP_HEADER = 20
 ICMP_BYTES = 56            # time exceeded: IP and ICMP headers, then the dropped packet's IP header and 8 bytes
 HIDDEN = 32
 BUCKETS = 16               # log2 buckets of the packet position: 0, 1, 2-3, 4-7, ...
-VERSION = 'securitas-v3'
+VERSION = 'securitas-v4'
+SAMPLES = 3                # strategies drawn from the agent at each checkpoint, besides its greedy output
 SELECTION_MARGIN = .02     # checkpoints this close to the lowest validation accuracy: take the cheapest
 MIN_GAIN = .005            # validation accuracy drop that resets the patience count
 PARAMETERS = dict(iterations=4000, batch_size=256, rollouts=4, learning_rate=1e-3, confidence_weight=.6,
@@ -186,16 +191,27 @@ def fit(config, parameters, length):
                      *head.trainable_variables, offset]
         optimizer.apply_gradients(zip(tape.gradient(loss, variables), variables))
 
-    def checkpoint(iteration, training):
-        strategy = ACTION_BYTES[sample(tf.constant(1), tf.constant(length), tf.constant(True)).numpy()[0]]
+    def judge(strategy):
         seen, _, _ = observe(held_flows, np.broadcast_to(strategy, (len(held), length)), held_seeds)
         accuracy = scores(held_labels, probabilities(proxy, seen).argmax(axis=1), classes)['balanced_accuracy']
-        overhead = (sum(int(s[:, 2].sum()) for s in seen) - held_bytes) / held_bytes
+        return float(accuracy), float((sum(int(s[:, 2].sum()) for s in seen) - held_bytes) / held_bytes)
+
+    def checkpoint(iteration, training):
+        drawn = [sample(tf.constant(1), tf.constant(length), tf.constant(True)).numpy()[0],
+                 *sample(tf.constant(SAMPLES), tf.constant(length), tf.constant(False)).numpy()]
+        records = []
+        for kind, choice in enumerate(drawn):
+            strategy = ACTION_BYTES[choice]
+            accuracy, overhead = judge(strategy)
+            records.append((dict(iteration=iteration, candidate='greedy' if kind == 0 else f'sample {kind}',
+                                 accuracy=accuracy, overhead=overhead), strategy))
+        top, strategy = min(records, key=lambda r: (r[0]['accuracy'], r[0]['overhead']))
         print(f'  securitas step {iteration}: training confidence {training[0]:.3f}, byte ratio {training[1]:+.1%}, '
-              f'distance {training[2]:.2f} | a*: {np.count_nonzero(strategy)} of {length} positions active, '
-              f'mean {strategy[strategy > 0].mean() if strategy.any() else 0:.0f} B; validation accuracy {accuracy:.2%}, '
-              f'overhead {overhead:+.2%} ({time.monotonic() - start:.0f} s)', flush=True)
-        return dict(iteration=iteration, accuracy=float(accuracy), overhead=float(overhead)), strategy
+              f'distance {training[2]:.2f} | greedy a*: {np.count_nonzero(records[0][1])} of {length} active, '
+              f'validation accuracy {records[0][0]["accuracy"]:.2%}, overhead {records[0][0]["overhead"]:+.2%}; '
+              f'best ({top["candidate"]}, mean {strategy[strategy > 0].mean() if strategy.any() else 0:.0f} B): '
+              f'{top["accuracy"]:.2%}, {top["overhead"]:+.2%} ({time.monotonic() - start:.0f} s)', flush=True)
+        return records
 
     rollouts = parameters['rollouts']
     flows_per_step = max(1, parameters['batch_size'] // rollouts)
@@ -203,10 +219,10 @@ def fit(config, parameters, length):
     weights /= weights.sum()                                              # class-balanced batches
     start, recent = time.monotonic(), []
     history, strategies = [], []
-    record, strategy = checkpoint(0, (np.nan,) * 3)
-    history.append(record)
-    strategies.append(strategy)
-    lowest, stale = record['accuracy'], 0
+    for record, strategy in checkpoint(0, (np.nan,) * 3):
+        history.append(record)
+        strategies.append(strategy)
+    lowest, stale = min(r['accuracy'] for r in history), 0
     for iteration in range(1, parameters['iterations'] + 1):
         selected = rng.choice(len(windows), flows_per_step, p=weights)
         steps = min(length, max(len(windows[r]) for r in selected))
@@ -228,12 +244,13 @@ def fit(config, parameters, length):
         recent.append((confidence.mean(), ratio.mean(), distance.mean()))
         if iteration % parameters['validation_interval'] and iteration < parameters['iterations']:
             continue
-        record, strategy = checkpoint(iteration, np.mean(recent, axis=0))
+        records = checkpoint(iteration, np.mean(recent, axis=0))
         recent = []
-        history.append(record)
-        strategies.append(strategy)
-        if record['accuracy'] < lowest - MIN_GAIN:
-            lowest, stale = record['accuracy'], 0
+        for record, strategy in records:
+            history.append(record)
+            strategies.append(strategy)
+        if min(r['accuracy'] for r, _ in records) < lowest - MIN_GAIN:
+            lowest, stale = min(r['accuracy'] for r, _ in records), 0
         else:
             stale += 1
             if stale >= parameters['patience']:
@@ -243,7 +260,7 @@ def fit(config, parameters, length):
     floor = min(r['accuracy'] for r in history)
     chosen = min((i for i, r in enumerate(history) if r['accuracy'] <= floor + SELECTION_MARGIN),
                  key=lambda i: history[i]['overhead'])
-    print(f'  securitas: a* from step {history[chosen]["iteration"]}: validation accuracy '
+    print(f'  securitas: a* is the {history[chosen]["candidate"]} of step {history[chosen]["iteration"]}: validation accuracy '
           f'{history[chosen]["accuracy"]:.2%}, overhead {history[chosen]["overhead"]:+.2%}', flush=True)
     return dict(strategy=strategies[chosen].tolist(), selected=history[chosen], history=history)
 
@@ -263,5 +280,5 @@ def candidates(config, link_bps):
     fitted = cached(config, 'securitas', signature, lambda: fit(config, parameters, length))
     strategy = np.asarray(fitted['strategy'])
     label = (f'{np.count_nonzero(strategy)} of {len(strategy)} positions active, Pr {parameters["fragment_probability"]}, '
-             f'a* from step {fitted["selected"]["iteration"]}')
+             f'a* {fitted["selected"]["candidate"]} of step {fitted["selected"]["iteration"]}')
     return {label: Securitas(strategy, parameters['fragment_probability'], parameters['icmp_probability'], seed)}
