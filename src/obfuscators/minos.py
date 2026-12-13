@@ -1,45 +1,41 @@
-"""Minos-inspired policy (Minos, USENIX ATC 2025).
+"""Minos (USENIX ATC'25) applied to packet traces.
 
-  Schedule module  one queue per stream, served round-robin, so concurrent
-                   streams interleave on the shared tunnel
-  Flow count       streams seen within flow_timeout_ms; morphing runs while fewer
-                   than flow_threshold are active
-  Padding module   random padding inside the record, never enough to add a packet
-  Dummy module     a dummy record follows a real one with dummy_probability during
-                   each stream's first dummy_window_packets
+Following the paper's Traffic Morphing Module, which protects a flow that is
+alone in its tunnel: a dummy packet with probability `insertion_probability`
+before each of the first `front_window` packets (Section 8.2), optional
+uniform random padding (Appendix A), and the 8-byte encrypted proxy header on
+every real packet (Section 6.2). Nothing is delayed. The paper's interleaving
+of several flows in one tunnel needs other traffic and is not modelled.
 """
-from functools import partial
-
 import numpy as np
 
-from simulation import DUMMY, Plan, records
+from ..config import policy_parameters
+
+PROXY_HEADER_BYTES = 8
+FRONT_WINDOWS = (500, 1000)                       # the paper's two windows
+DUMMY_BYTES = (64, 256, 512, 1024, 1500)          # the paper fixes no dummy size for IP traffic
+PADDING_BYTES = (0, 32)                           # none, or 16 B on average (Appendix A)
 
 
-def fit(settings, shim, context):
-    return partial(plan, settings=settings)
+class Minos:
+    def __init__(self, front_window, insertion_probability, padding_max_bytes, dummy_bytes):
+        self.window, self.probability = front_window, insertion_probability
+        self.padding, self.dummy = padding_max_bytes, dummy_bytes
+
+    def apply(self, trace, rng, label=None):
+        real = trace.copy()
+        real[:, 2] += PROXY_HEADER_BYTES
+        if self.padding:
+            real[:, 2] += rng.integers(0, self.padding + 1, len(real))
+        before = np.flatnonzero(rng.random(min(self.window, len(trace))) < self.probability)
+        dummies = np.column_stack([trace[before, 0], rng.integers(0, 2, len(before)), np.full(len(before), self.dummy)])
+        observed = np.concatenate([dummies, real])
+        source = np.concatenate([np.full(len(dummies), -1), np.arange(len(trace))])
+        order = np.argsort(observed[:, 0], kind='stable')  # a dummy precedes its packet
+        return observed[order], source[order]
 
 
-def plan(arrivals, shim, rng, settings):
-    count = len(arrivals.arrival)
-    # Streams with a chunk in either direction within the timeout, counted at arrival.
-    active = np.zeros(count, dtype=int)
-    for stream in np.unique(arrivals.stream):
-        seen = arrivals.arrival[arrivals.stream == stream]
-        last = np.searchsorted(seen, arrivals.arrival, side="right") - 1
-        active += (last >= 0) & (arrivals.arrival - seen[last]
-                                 <= settings["flow_timeout_ms"] * 1e6)
-    morphing = active < settings["flow_threshold"]
-
-    size = arrivals.payload + shim["frame_header_bytes"] + shim["encryption_bytes"]
-    spare = -size % (shim["mtu_bytes"] - shim["transport_header_bytes"])  # room in the last packet
-    low, high = settings["padding_bytes"]
-    padding = np.minimum(rng.integers(low, high + 1, count), spare) * morphing
-    covered = (morphing & (arrivals.position < settings["dummy_window_packets"])
-               & (rng.random(count) < settings["dummy_probability"]))
-    low, high = settings["dummy_bytes"]
-    data = records(count, direction=arrivals.direction, ready=arrivals.arrival,
-                   stream=arrivals.stream, start=arrivals.offset, payload=arrivals.payload,
-                   filler=padding)
-    dummies = records(covered.sum(), direction=arrivals.direction[covered], kind=DUMMY,
-                      glued=True, filler=rng.integers(low, high + 1, covered.sum()))
-    return Plan(np.insert(data, np.flatnonzero(covered) + 1, dummies), True)
+def candidates(config, link_bps):
+    probability = policy_parameters(config, 'minos')['insertion_probability']
+    return {f'window {window}, dummy {dummy} B, padding <= {padding} B': Minos(window, probability, padding, dummy)
+            for window in FRONT_WINDOWS for dummy in DUMMY_BYTES for padding in PADDING_BYTES}

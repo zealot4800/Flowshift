@@ -9,9 +9,9 @@ import struct
 
 
 MAGIC = b"FSH1"
-VERSION = 3
-HEADER = struct.Struct("!4sBBIHHBB")
-MAX_PAYLOAD = 65535
+VERSION = 1
+HEADER = struct.Struct("!4sBBHIQQHHII")
+MAX_PAYLOAD = 16 * 1024 * 1024
 
 
 class ProtocolError(RuntimeError):
@@ -29,28 +29,34 @@ class FrameType(IntEnum):
 @dataclass(frozen=True, slots=True)
 class Frame:
     frame_type: FrameType
+    epoch: int = 0
     sequence: int = 0
+    object_id: int = 0
     fragment_index: int = 0
     fragment_count: int = 0
     valid_length: int = 0
     payload: bytes = b""
+    policy_index: int = 0
 
     def encode(self) -> bytes:
         if len(self.payload) > MAX_PAYLOAD:
             raise ProtocolError("frame payload exceeds safety limit")
         if not 0 <= self.valid_length <= len(self.payload):
             raise ProtocolError("valid_length is outside the payload")
-        if not 0 <= self.sequence <= 0xFFFFFFFF or not 0 <= self.fragment_index <= 255 or not 0 <= self.fragment_count <= 255:
-            raise ProtocolError("sequence or fragment index exceeds protocol field")
+        if not 0 <= self.policy_index <= 0xFFFF:
+            raise ProtocolError("policy index exceeds protocol field")
         header = HEADER.pack(
             MAGIC,
             VERSION,
             int(self.frame_type),
+            self.policy_index,
+            self.epoch,
             self.sequence,
-            self.valid_length,
-            len(self.payload),
+            self.object_id,
             self.fragment_index,
             self.fragment_count,
+            self.valid_length,
+            len(self.payload),
         )
         return header + self.payload
 
@@ -67,21 +73,24 @@ def recv_exact(sock: socket.socket, size: int) -> bytes:
     return b"".join(chunks)
 
 
-def recv_frame(sock: socket.socket, max_payload: int = MAX_PAYLOAD) -> Frame:
+def recv_frame(sock: socket.socket) -> Frame:
     raw = recv_exact(sock, HEADER.size)
     (
         magic,
         version,
         frame_type,
+        policy_index,
+        epoch,
         sequence,
-        valid_length,
-        payload_length,
+        object_id,
         fragment_index,
         fragment_count,
+        valid_length,
+        payload_length,
     ) = HEADER.unpack(raw)
     if magic != MAGIC or version != VERSION:
         raise ProtocolError("invalid FlowShift protocol marker or version")
-    if payload_length > min(MAX_PAYLOAD, max_payload):
+    if payload_length > MAX_PAYLOAD:
         raise ProtocolError("declared payload exceeds safety limit")
     if valid_length > payload_length:
         raise ProtocolError("declared valid data exceeds payload")
@@ -92,11 +101,14 @@ def recv_frame(sock: socket.socket, max_payload: int = MAX_PAYLOAD) -> Frame:
     payload = recv_exact(sock, payload_length)
     return Frame(
         frame_type=kind,
+        epoch=epoch,
         sequence=sequence,
+        object_id=object_id,
         fragment_index=fragment_index,
         fragment_count=fragment_count,
         valid_length=valid_length,
         payload=payload,
+        policy_index=policy_index,
     )
 
 

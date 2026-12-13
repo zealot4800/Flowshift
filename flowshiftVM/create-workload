@@ -12,7 +12,12 @@ usage() {
 Usage: $0 --file {500mb|1gb|2gb} [--output-dir DIR] [--force]
        $0 --stream {60s|120s|180s} [--output-dir DIR] [--force]
 
-Default output: $base_dir/workloads. Use --force to replace an invalid workload.
+Create only the workload needed for one FlowShift experiment.
+
+Options:
+  --output-dir DIR  Destination directory (default: $base_dir/workloads)
+  --force           Replace an existing workload that does not validate
+  -h, --help        Show this help
 EOF
 }
 
@@ -70,7 +75,8 @@ fi
 
 config_path="$base_dir/configs/$config_name"
 [[ -f "$config_path" ]] || die "missing configuration: $config_path"
-"$base_dir/flowshift" inspect --config "$config_path" >/dev/null
+command -v python3 >/dev/null || die "python3 is required"
+"$base_dir/flowshift" schedule --config "$config_path" --count 1 >/dev/null
 
 mkdir -p -- "$output_dir"
 output_dir="$(cd -- "$output_dir" && pwd)"
@@ -81,12 +87,17 @@ if [[ "$mode" == "file" ]]; then
         'import json,sys; print(int(json.load(open(sys.argv[1]))["size_bytes"]))' \
         "$config_path")"
 
-    actual_size="$(stat -c %s -- "$output_path" 2>/dev/null || true)"
-    if [[ -f "$output_path" && "$actual_size" == "$expected_size" ]]; then
-        echo "Workload already valid: $output_path ($expected_size bytes)"
+    if [[ -e "$output_path" ]]; then
+        actual_size="$(stat -c %s -- "$output_path" 2>/dev/null || true)"
+        if [[ -f "$output_path" && "$actual_size" == "$expected_size" ]]; then
+            echo "Workload already valid: $output_path ($expected_size bytes)"
+        elif [[ "$force" == true ]]; then
+            truncate -s "$expected_size" -- "$output_path"
+            echo "Replaced workload: $output_path ($expected_size bytes, sparse)"
+        else
+            die "$output_path exists but is not a $expected_size-byte regular file; use --force to replace it"
+        fi
     else
-        [[ ! -e "$output_path" || "$force" == true ]] || \
-            die "$output_path is not a $expected_size-byte regular file; use --force to replace it"
         truncate -s "$expected_size" -- "$output_path"
         echo "Created workload: $output_path ($expected_size bytes, sparse)"
     fi
@@ -141,3 +152,17 @@ for key in ("width", "height", "video_bitrate_kbps", "audio_bitrate_kbps"):
         echo "Created workload: $output_path"
     fi
 fi
+
+case "$output_path" in
+    "$base_dir"/*)
+        relative_path="${output_path#"$base_dir"/}"
+        vm_path="/mnt/flowshift/$relative_path"
+        echo
+        echo "Run it with:"
+        printf '  %q --%s %q %q\n' "$base_dir/run-vms" "$mode" "$profile" "$vm_path"
+        ;;
+    *)
+        echo
+        echo "Created outside the shared repository. Copy or mount it into VM1 before using run-vms."
+        ;;
+esac

@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import replace
 import json
 from pathlib import Path
-import secrets
 
-from .policy import FlowShift, Policy, TargetShift, load_config, load_document
+from .policy import PolicyScheduler, load_config, load_document
 from .receiver import receive_once
 from .sender import send_file, send_video
 
@@ -16,17 +14,17 @@ from .sender import send_file, send_video
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "configs"
 FILE_CONFIG = CONFIG_DIR / "file-transfer-500mb.json"
 STREAM_CONFIG = CONFIG_DIR / "streaming-60s-720p.json"
-PROFILE = CONFIG_DIR / "flowshift-profile.json"  # written by ./export-profile
-POLICIES = {"flowshift": TargetShift, "adaptive": FlowShift, "framing": Policy}
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="flowshift")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    inspect = subparsers.add_parser('inspect', aliases=['schedule'], help='validate online controller settings')
-    inspect.add_argument('--config', default=str(FILE_CONFIG))
-    inspect.add_argument('--count', type=int, default=1, help=argparse.SUPPRESS)
+    schedule = subparsers.add_parser(
+        "schedule", help="show PRG policy selections and delta times"
+    )
+    schedule.add_argument("--config", default=str(FILE_CONFIG))
+    schedule.add_argument("--count", type=int, default=10)
 
     receive = subparsers.add_parser("receive", help="receive and restore one file")
     receive.add_argument("--bind", default="0.0.0.0")
@@ -49,35 +47,23 @@ def build_parser() -> argparse.ArgumentParser:
     stream.add_argument("--port", type=int, default=9443)
     stream.add_argument("--config", default=str(STREAM_CONFIG))
     stream.add_argument("--bind")
-    for command in (send, stream):
-        command.add_argument('--byte-fraction', type=float)
-        command.add_argument('--method', choices=sorted(POLICIES), default='flowshift',
-                             help='obfuscation policy run by the common pipeline')
-        command.add_argument('--settings', help='policy settings JSON; flowshift defaults to '
-                             'configs/flowshift-profile.json, the others take none')
-        command.add_argument('--seed', type=int, help='policy random seed; drawn fresh when omitted')
     return parser
 
 
 def main() -> None:
     args = build_parser().parse_args()
-    if args.command in ('inspect', 'schedule'):
-        print(json.dumps(load_config(args.config).to_dict(), indent=2))
-        return
-    config = None
-    if args.command != 'receive':
+    if args.command == "schedule":
+        if args.count < 1:
+            raise ValueError("schedule count must be positive")
         config = load_config(args.config)
-        if args.byte_fraction is not None:
-            config = replace(config, byte_fraction=args.byte_fraction)
-        config.validate()
-        seed = secrets.randbits(32) if args.seed is None else args.seed
-        settings = json.loads(Path(args.settings).read_text()) if args.settings else None
-        if args.method == 'flowshift':
-            settings = settings or json.loads(PROFILE.read_text())
-            # The sender knows its own service: the dataset class of this workload.
-            kind = load_document(args.config)['workload_type']
-            settings['service'] = settings['workload_services'][kind]
-        controller = POLICIES[args.method](config, settings, seed)
+        scheduler = PolicyScheduler(config)
+        print(
+            json.dumps(
+                [scheduler.plan(index).to_dict() for index in range(args.count)],
+                indent=2,
+            )
+        )
+        return
     if args.command == "receive":
         stats = receive_once(
             args.bind,
@@ -95,18 +81,19 @@ def main() -> None:
             raise ValueError(
                 f"configuration requires a {expected_size}-byte input file"
             )
+        config = load_config(args.config)
         stats = send_file(
             args.host,
             args.port,
             args.file,
             config,
             bind_address=args.bind,
-            controller=controller,
         )
     else:
         experiment = load_document(args.config)
         if experiment.get("workload_type") != "streaming":
             raise ValueError("configuration is not for streaming")
+        config = load_config(args.config)
         stats = send_video(
             args.host,
             args.port,
@@ -118,11 +105,8 @@ def main() -> None:
             int(experiment["video_bitrate_kbps"]),
             int(experiment["audio_bitrate_kbps"]),
             bind_address=args.bind,
-            controller=controller,
         )
-    if isinstance(stats, dict):
-        stats['policy_seed'] = seed
-    print(json.dumps(stats if isinstance(stats, dict) else stats.to_dict(), indent=2))
+    print(json.dumps(stats.to_dict(), indent=2))
 
 
 if __name__ == "__main__":

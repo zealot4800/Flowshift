@@ -10,8 +10,8 @@ import socket
 import subprocess
 import time
 
-from .policy import FlowConfig
-from .protocol import Frame, FrameType, HEADER, ProtocolError, recv_frame, send_frame
+from .policy import FlowConfig, PolicyScheduler
+from .protocol import Frame, FrameType, ProtocolError, recv_frame, send_frame
 
 
 @dataclass(slots=True)
@@ -57,6 +57,7 @@ def receive_connection(
         raise ProtocolError("first frame must be HELLO")
     metadata = json.loads(hello.payload[: hello.valid_length])
     config = FlowConfig.from_dict(metadata["config"])
+    scheduler = PolicyScheduler(config)
     filename = _safe_filename(metadata["filename"])
     expected_size = int(metadata["original_size"])
     directory = Path(output_dir)
@@ -65,7 +66,8 @@ def receive_connection(
     temporary = directory / f".{filename}.flowshift.part"
 
     expected_sequence = 1
-    fragment_index = 0
+    expected_object = 0
+    active_fragments: list[bytes] = []
     active_fragment_count = 0
     digest = hashlib.sha256()
     recovered_bytes = 0
@@ -100,12 +102,12 @@ def receive_connection(
     try:
         with temporary.open("wb") as output:
             while True:
-                frame = recv_frame(sock, max(1024, config.frame_bytes - HEADER.size))
+                frame = recv_frame(sock)
                 if frame.frame_type is FrameType.END:
                     if frame.sequence != expected_sequence:
                         raise ProtocolError("END frame sequence mismatch")
                     end = json.loads(frame.payload[: frame.valid_length])
-                    if fragment_index:
+                    if active_fragments:
                         raise ProtocolError("transfer ended during fragmented object")
                     if (
                         (expected_size >= 0 and recovered_bytes != expected_size)
@@ -120,8 +122,9 @@ def receive_connection(
                 if frame.sequence != expected_sequence:
                     raise ProtocolError("non-contiguous frame sequence")
                 expected_sequence += 1
-                if len(frame.payload) + HEADER.size > config.frame_bytes:
-                    raise ProtocolError("data frame exceeds negotiated framing limit")
+                plan = scheduler.plan(frame.epoch)
+                if frame.policy_index != plan.policy_index:
+                    raise ProtocolError("sender and receiver policy schedules differ")
                 if frame.frame_type is FrameType.DUMMY:
                     if frame.valid_length != 0:
                         raise ProtocolError("dummy frame contains valid application data")
@@ -129,27 +132,30 @@ def receive_connection(
                     continue
 
                 data_frames += 1
-                if not 1 <= frame.fragment_count <= 2 or frame.valid_length < 1:
-                    raise ProtocolError("invalid bounded data fragmentation")
-                if not fragment_index:
+                if frame.object_id != expected_object:
+                    raise ProtocolError("application objects arrived out of order")
+                if frame.fragment_count < 1:
+                    raise ProtocolError("data object has no fragments")
+                if not active_fragments:
                     active_fragment_count = frame.fragment_count
                 if frame.fragment_count != active_fragment_count:
                     raise ProtocolError("fragment count changed within an object")
-                if frame.fragment_index != fragment_index:
+                if frame.fragment_index != len(active_fragments):
                     raise ProtocolError("fragment arrived out of order")
-                restored = frame.payload[:frame.valid_length]
-                output.write(restored)
-                if player is not None and player_pipe_open and player.stdin:
-                    try:
-                        player.stdin.write(restored)
-                        player.stdin.flush()
-                    except BrokenPipeError:
-                        player_pipe_open = False
-                digest.update(restored)
-                recovered_bytes += len(restored)
-                fragment_index += 1
-                if fragment_index == active_fragment_count:
-                    fragment_index = 0
+                active_fragments.append(frame.payload[: frame.valid_length])
+                if len(active_fragments) == active_fragment_count:
+                    restored = b"".join(active_fragments)
+                    output.write(restored)
+                    if player is not None and player_pipe_open and player.stdin:
+                        try:
+                            player.stdin.write(restored)
+                            player.stdin.flush()
+                        except BrokenPipeError:
+                            player_pipe_open = False
+                    digest.update(restored)
+                    recovered_bytes += len(restored)
+                    expected_object += 1
+                    active_fragments.clear()
                     active_fragment_count = 0
             output.flush()
         if player is not None and player.stdin and player_pipe_open:
@@ -190,11 +196,16 @@ def receive_once(
     *,
     play: bool = False,
 ) -> ReceiveStats:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind((bind_address, port))
-        listener.listen(1)
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind((bind_address, port))
+    listener.listen(1)
+    try:
         connection, _peer = listener.accept()
-        with connection:
-            connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        try:
             return receive_connection(connection, output_dir, play=play)
+        finally:
+            connection.close()
+    finally:
+        listener.close()

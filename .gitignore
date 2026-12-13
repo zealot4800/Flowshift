@@ -1,8 +1,12 @@
 __pycache__/
 *.py[cod]
 .venv/
-papers/*
-reports/*
-dataset/*
-policy*
-
+.env
+.env.*
+!.env.example
+*.egg-info/
+results/
+experiments/
+papers/
+docs/*
+resultsScript/*

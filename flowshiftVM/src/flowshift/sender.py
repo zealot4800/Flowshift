@@ -1,7 +1,10 @@
-"""Bounded causal TCP tunnel sender for files and live video."""
+"""Transform and send files or live video bytes."""
+
 from __future__ import annotations
 
-from dataclasses import replace
+from collections import deque
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 import os
@@ -11,123 +14,128 @@ import subprocess
 import time
 
 from .planner import TransformationPlanner
-from .policy import Action, FlowConfig, FlowShift
-from .protocol import Frame, FrameType, HEADER, ProtocolError, recv_frame, send_frame
+from .policy import FlowConfig, PolicyScheduler
+from .protocol import Frame, FrameType, ProtocolError, recv_frame, send_frame
 
 
-def _json_frame(kind, value, sequence=0):
-    payload = json.dumps(value, separators=(',', ':')).encode()
+@dataclass(slots=True)
+class SendStats:
+    original_bytes: int
+    wire_bytes: int
+    data_frames: int
+    dummy_frames: int
+    epochs: int
+    duration_seconds: float
+    sha256: str
+
+    def to_dict(self) -> dict[str, object]:
+        result = asdict(self)
+        result["byte_overhead_percent"] = (
+            0.0
+            if not self.original_bytes
+            else (self.wire_bytes - self.original_bytes) / self.original_bytes * 100
+        )
+        return result
+
+
+def _json_frame(kind: FrameType, value: dict[str, object], sequence: int = 0) -> Frame:
+    payload = json.dumps(value, separators=(",", ":")).encode()
     return Frame(kind, sequence=sequence, valid_length=len(payload), payload=payload)
 
 
-def read_unit(read, config, clock=time.monotonic, wait=time.sleep):
-    """Coalesce observed bytes into one bounded FIFO batch, within its deadline."""
-    limit = config.queue_bytes
-    data = read(limit)
-    arrival = clock()
-    if data is None or not data:
-        return data, arrival
-    data = bytearray(data)
-    deadline = arrival + config.coalesce_ms / 1000
-    while len(data) < limit and deadline - clock() > 1e-6:
-        extra = read(limit - len(data))
-        if extra == b'':
-            break
-        if extra is None:
-            wait(min(.0001, max(0., deadline - clock())))
-        else:
-            data.extend(extra)
-    if len(data) > limit:
-        raise ValueError('Reader exceeded the bounded admission size')
-    return bytes(data), arrival
-
-
-def _send_transformed(sock, filename, expected_size, config, read, *, controller=None, video=False, finish=lambda: None):
-    """Common pipeline for every obfuscator; only `controller` (the policy) differs."""
-    controller = controller or FlowShift(config)
-    hello = dict(filename=filename, original_size=expected_size, config=config.to_dict(), policy=controller.name)
+def _send_transformed(
+    sock: socket.socket,
+    filename: str,
+    expected_size: int,
+    config: FlowConfig,
+    read: Callable[[], bytes | None],
+    *,
+    video: bool = False,
+    finish: Callable[[], None] = lambda: None,
+) -> SendStats:
+    scheduler = PolicyScheduler(config)
+    planner = TransformationPlanner(config)
+    hello: dict[str, object] = {
+        "filename": filename,
+        "original_size": expected_size,
+        "config": config.to_dict(),
+    }
     if video:
-        hello['mode'] = 'video'
-    framed_bytes = send_frame(sock, _json_frame(FrameType.HELLO, hello))
-    pending, object_id, sequence = b'', 0, 1
+        hello["mode"] = "video"
+
+    wire_bytes = send_frame(sock, _json_frame(FrameType.HELLO, hello))
+    pending: deque[Frame] = deque()
     digest = hashlib.sha256()
-    data_frames = dummy_frames = original_bytes = data_framed_bytes = max_queue = 0
-    max_delay = violations = policy_cpu = 0.
-    max_frame = 0
-    started, cpu_started = time.monotonic(), time.process_time()
-    arrival = started
-    while True:
-        if not pending:
-            chunk, arrival = read_unit(read, config)
-            if chunk == b'':
-                break
-            if chunk is None:
-                time.sleep(.001)
-                continue
-            pending = memoryview(chunk)
-            backlogged = len(pending) > config.read_chunk_bytes or len(pending) == config.queue_bytes
-            digest.update(chunk)
-            original_bytes += len(chunk)
-            max_queue = max(max_queue, len(pending))
-        before_policy = time.process_time()
-        payload_bytes = min(len(pending), controller.capacity())
-        action = controller.select(payload_bytes, arrival, time.monotonic(),
-                                   queued_bytes=len(pending), backlogged=backlogged)
-        policy_cpu += time.process_time() - before_policy
-        if not action.sizes:
-            time.sleep(.001)
-            continue
-        if action.delay_s:
-            wait = min(action.delay_s, max(0., arrival + (config.max_delay_ms - config.deadline_guard_ms) / 1000 - time.monotonic()))
-            if wait:
-                time.sleep(wait)
-        if action.kind != 'dummy' and time.monotonic() - arrival >= (config.max_delay_ms - config.deadline_guard_ms) / 1000:
-            action = Action('unchanged', (payload_bytes + HEADER.size,))
-        controller.reserve(action)
-        for frame in TransformationPlanner.transform(pending[:payload_bytes], action):
-            frame = replace(frame, sequence=sequence)
-            encoded = frame.encode()
-            sent_at = time.monotonic()
-            if frame.frame_type is FrameType.DATA:
-                delay = sent_at - arrival
-                max_delay = max(max_delay, delay)
-                violations += delay > config.max_delay_ms / 1000
+    sequence = 1
+    object_id = data_frames = dummy_frames = original_bytes = epoch = 0
+    eof = False
+    started = time.monotonic()
+
+    while not eof or pending:
+        plan = scheduler.plan(epoch)
+        epoch_started = time.monotonic()
+        frame_count = plan.policy.target_frames_per_epoch
+
+        for slot in range(frame_count):
+            delay = plan.policy.inter_packet_ms[
+                slot % len(plan.policy.inter_packet_ms)
+            ]
+            if delay:
+                time.sleep(delay / 1000)
+
+            while len(pending) < frame_count and not eof:
+                chunk = read()
+                if chunk is None:
+                    break
+                if not chunk:
+                    eof = True
+                    break
+                digest.update(chunk)
+                original_bytes += len(chunk)
+                pending.extend(planner.transform(chunk, object_id, plan))
+                object_id += 1
+
+            if pending:
+                frame = replace(pending.popleft(), sequence=sequence)
                 data_frames += 1
             else:
+                size = plan.policy.target_sizes[slot % len(plan.policy.target_sizes)]
+                frame = replace(planner.dummy(plan, size), sequence=sequence)
                 dummy_frames += 1
-            sock.sendall(encoded)
-            controller.record(len(encoded), frame.valid_length, sent_at)
-            framed_bytes += len(encoded)
-            data_framed_bytes += len(encoded)
-            max_frame = max(max_frame, len(encoded))
+            wire_bytes += send_frame(sock, frame)
             sequence += 1
-        if action.kind != 'dummy':
-            pending = pending[payload_bytes:]
-            object_id += 1
+
+        if not (eof and not pending):
+            remaining = plan.delta_time_ms / 1000 - (time.monotonic() - epoch_started)
+            if remaining > 0:
+                time.sleep(remaining)
+        epoch += 1
+
     finish()
     checksum = digest.hexdigest()
-    end = dict(original_size=original_bytes, sha256=checksum, data_frames=data_frames, dummy_frames=dummy_frames)
-    framed_bytes += send_frame(sock, _json_frame(FrameType.END, end, sequence))
+    end = {
+        "original_size": original_bytes,
+        "sha256": checksum,
+        "data_frames": data_frames,
+        "dummy_frames": dummy_frames,
+    }
+    wire_bytes += send_frame(sock, _json_frame(FrameType.END, end, sequence))
     result = recv_frame(sock)
     if result.frame_type is not FrameType.RESULT:
-        raise ProtocolError('Receiver did not return a result')
-    response = json.loads(result.payload[:result.valid_length])
-    if not response.get('ok'):
-        raise ProtocolError(f'Receiver rejected transfer: {response.get("error")}')
-    baseline = original_bytes + object_id * HEADER.size
-    assert controller.payload_bytes == original_bytes
-    return dict(policy=controller.name, policy_settings=controller.settings, original_bytes=original_bytes, framed_bytes=framed_bytes,
-                data_framed_bytes=data_framed_bytes, baseline_data_framed_bytes=baseline,
-                data_framing_overhead_percent=100 * (data_framed_bytes - baseline) / baseline if baseline else 0.,
-                charged_extra_bytes=controller.extra_bytes, credit_remaining=controller.credit,
-                credit_initial=config.initial_credit, byte_fraction=config.byte_fraction,
-                cost_basis='data tunnel framing plus configured transport-header charge per extra frame; not captured IP wire bytes',
-                data_frames=data_frames, dummy_frames=dummy_frames, decisions=sum(controller.actions.values()),
-                actions=controller.actions, max_queue_bytes=max_queue, max_frame_bytes=max_frame,
-                max_controller_delay_s=max_delay, controller_deadline_violations=int(violations),
-                delay_basis='admission to real-frame socket-write start, including earlier action writes; excludes upstream backpressure and subsequent delivery',
-                duration_seconds=time.monotonic()-started, process_cpu_seconds=time.process_time()-cpu_started,
-                selection_cpu_seconds=policy_cpu, sha256=checksum)
+        raise ProtocolError("receiver did not return a result frame")
+    response = json.loads(result.payload[: result.valid_length])
+    if not response.get("ok"):
+        raise ProtocolError(f"receiver rejected transfer: {response.get('error')}")
+    return SendStats(
+        original_bytes,
+        wire_bytes,
+        data_frames,
+        dummy_frames,
+        epoch,
+        time.monotonic() - started,
+        checksum,
+    )
+
 
 def _connect(host: str, port: int, bind_address: str | None) -> socket.socket:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -145,20 +153,22 @@ def send_file(
     config: FlowConfig,
     *,
     bind_address: str | None = None,
-    controller=None,
-) -> dict:
+) -> SendStats:
     source = Path(path)
     if not source.is_file():
         raise FileNotFoundError(source)
-    with _connect(host, port, bind_address) as sock, source.open("rb") as handle:
-        return _send_transformed(
-            sock,
-            source.name,
-            source.stat().st_size,
-            config,
-            handle.read,
-            controller=controller,
-        )
+    sock = _connect(host, port, bind_address)
+    try:
+        with source.open("rb") as handle:
+            return _send_transformed(
+                sock,
+                source.name,
+                source.stat().st_size,
+                config,
+                lambda: handle.read(config.read_chunk_bytes),
+            )
+    finally:
+        sock.close()
 
 
 def send_video(
@@ -173,8 +183,7 @@ def send_video(
     audio_bitrate_kbps: int,
     *,
     bind_address: str | None = None,
-    controller=None,
-) -> dict:
+) -> SendStats:
     source = Path(path)
     if not source.is_file():
         raise FileNotFoundError(source)
@@ -194,7 +203,7 @@ def send_video(
                 "ffmpeg", "-hide_banner", "-loglevel", "error",
                 "-stream_loop", "-1", "-re", "-i", str(source),
                 "-t", str(duration_seconds), "-map", "0:v:0", "-map", "0:a?",
-                "-c:v", "libx264", "-preset", "veryfast", "-threads", "4",
+                "-c:v", "libx264", "-preset", "veryfast",
                 "-tune", "zerolatency",
                 "-vf", (
                     f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
@@ -213,9 +222,9 @@ def send_video(
             raise RuntimeError("FFmpeg output pipe was not created")
         os.set_blocking(process.stdout.fileno(), False)
 
-        def read(limit) -> bytes | None:
+        def read() -> bytes | None:
             try:
-                return os.read(process.stdout.fileno(), limit)
+                return os.read(process.stdout.fileno(), config.read_chunk_bytes)
             except BlockingIOError:
                 return None
 
@@ -230,7 +239,6 @@ def send_video(
             -1,
             config,
             read,
-            controller=controller,
             video=True,
             finish=finish,
         )

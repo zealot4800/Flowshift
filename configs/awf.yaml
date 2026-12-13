@@ -1,0 +1,187 @@
+# AWF Tor traces: tor_100w_2500tr; 1000 traces per site before reduction.
+# Included splits have 400 train, 25 val and 25 test traces per site (seeded; recorded in each file's "reduced" metadata).
+# Traces hold cell directions only: cells are 512 bytes on a synthetic 1 ms clock, so FCT is in cell slots.
+output_dir: ../experiments/AWF
+data:
+  root: ../dataset/WF/awf
+  format: wf
+  cell_interval_ms: 1.0
+  categories:
+  - 9gag.com
+  - abs-cbn.com
+  - adf.ly
+  - adobe.com
+  - aliexpress.com
+  - allegro.pl
+  - amazon.com
+  - amazonaws.com
+  - aol.com
+  - apple.com
+  - archive.org
+  - askcom.me
+  - battle.net
+  - blastingnews.com
+  - booking.com
+  - breitbart.com
+  - bukalapak.com
+  - businessinsider.com
+  - conservativetribune.com
+  - dailymail.co.uk
+  - dailymotion.com
+  - detik.com
+  - deviantart.com
+  - dictionary.com
+  - digikala.com
+  - doubleclick.net
+  - doublepimp.com
+  - ebay.com
+  - espncricinfo.com
+  - exoclick.com
+  - extratorrent.cc
+  - facebook.com
+  - feedly.com
+  - gamepedia.com
+  - github.com
+  - go.com
+  - godaddy.com
+  - goodreads.com
+  - google.com
+  - hclips.com
+  - hola.com
+  - hotmovs.com
+  - imdb.com
+  - instructure.com
+  - intuit.com
+  - kompas.com
+  - leboncoin.fr
+  - liputan6.com
+  - livejasmin.com
+  - livejournal.com
+  - ltn.com.tw
+  - microsoftonline.com
+  - mozilla.org
+  - msn.com
+  - naver.com
+  - netflix.com
+  - nicovideo.jp
+  - nih.gov
+  - ntd.tv
+  - office.com
+  - onedio.com
+  - openload.co
+  - oracle.com
+  - ouo.io
+  - outbrain.com
+  - pinterest.com
+  - popads.net
+  - quora.com
+  - researchgate.net
+  - roblox.com
+  - rt.com
+  - rutracker.org
+  - scribd.com
+  - skype.com
+  - soundcloud.com
+  - sourceforge.net
+  - spotify.com
+  - spotscenered.info
+  - stackexchange.com
+  - stackoverflow.com
+  - steamcommunity.com
+  - steampowered.com
+  - t.co
+  - theguardian.com
+  - thesaurus.com
+  - tistory.com
+  - tokopedia.com
+  - torrentz2.eu
+  - tribunnews.com
+  - tumblr.com
+  - twitter.com
+  - weather.com
+  - wikia.com
+  - wikipedia.org
+  - wittyfeed.com
+  - xhamster.com
+  - xvideos.com
+  - yandex.ru
+  - yelp.com
+  - zippyshare.com
+model:
+  architecture: cic_prototypical
+  split_seed: 42
+  device: cpu
+  dropout: 0.25
+  learning_rate: 0.001
+  validation_interval: 250
+  early_stopping_patience: 8
+  min_delta: 0.001
+  lr_patience: 3
+  lr_factor: 0.5
+  min_learning_rate: 1.0e-05
+  weight_decay: 0.0001
+  gradient_clipnorm: 1.0
+  batch_size: 512
+  episodes: 20000
+  queries_per_episode: 512
+  support_per_class: 5
+  calibration_support_per_class: 100
+  features:
+  - fwd_iat_std
+  - flow_iat_mean
+  - bwd_iat_std
+  - pkt_len_min
+  - pkt_len_max
+  - pkt_len_mean
+  - pkt_len_std
+  - fwd_pkt_len_mean
+  - fwd_pkt_len_std
+  - bwd_pkt_len_mean
+  - bwd_pkt_len_std
+  - fwd_pkt_len_max
+  - bwd_pkt_len_max
+  - flow_pkts_s
+  - fwd_pkts_s
+  - bwd_pkts_s
+  - flow_byts_s
+  - fwd_pkts_b_avg
+  - subflow_fwd_pkts
+  - subflow_bwd_pkts
+obfuscation:
+  blanket:
+    iterations: 60
+    population: 32
+    batch_size: 256
+    byte_penalty: 0.01
+    duration_penalty: 0.01
+  ditto:
+    pattern_length: 3
+    target_utilization: 0.7
+  minipatch:
+    max_patches: 8
+    max_patch_packets: 64
+    iterations: 45
+    max_queries: 1536
+    fit_flows_per_service: 64
+    success_threshold: 1.0
+    dummy_bytes: 512
+  packmorph:
+    epoch_ms: 50
+    hidden_share: 0.9
+    fit_flows_per_class: 64
+  minos:
+    insertion_probability: 0.6
+  securitas:
+    # Paper defaults and released-code settings (github.com/xgr19/Securitas): actions 0, 8, ..., 88 B (M = 88),
+    # loss weights 0.6 confidence, 0.2 bandwidth, 0.2 distance, Pr 0.7, ICMP 0.48, Adam 1e-3, batch 256.
+    iterations: 4000          # policy updates at most; training stops once validation stops improving
+    batch_size: 256           # sequences per update: 64 flows x 4 rollouts
+    rollouts: 4
+    learning_rate: 0.001
+    confidence_weight: 0.6
+    byte_penalty: 0.2
+    similarity_reward: 0.2
+    fragment_probability: 0.7
+    icmp_probability: 0.48
+    validation_interval: 50   # updates between checks of the greedy strategy a* on validation flows
+    patience: 20              # checks without a better a* before stopping
