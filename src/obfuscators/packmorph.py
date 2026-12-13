@@ -69,7 +69,7 @@ ENOUGH_HIDDEN = .99      # a curve stops once this share of flows is hidden ...
 MOST_OVERHEAD = 1.       # ... or once the class alone would add this much to the whole dataset's overhead
 EXEMPLARS, NEIGHBOURS = 600, 5
 DECOYS = 5               # candidate decoys per source class: its nearest classes
-VERSION = 'packmorph-v11'
+VERSION = 'packmorph-v1'
 _state = {}
 
 
