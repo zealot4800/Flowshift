@@ -1,19 +1,3 @@
-"""Minipatch (IEEE TIFS 2022) adversarial patches on packet traces.
-
-As in the paper, the sender knows which service it is running and holds one
-perturbation per service: up to PATCHES mini-patches <p, b>, each injecting
-|b| dummy packets of direction sign(b) at the tail of the nearest
-same-direction burst at or after packet position p, so no burst is split and
-nothing is delayed. A perturbation is found with black-box queries only (to
-the defender's surrogate classifier), by
-dual annealing (T0 = 5230, qv = 2.62, qa = -1000) that minimises the
-classifier's mean confidence in the true class over training traces of that
-service, stopping once `success_threshold` of them are misclassified. The four
-budgets are the paper's (at most 8, 32, 128 or 512 dummy packets).
-
-Tor cells have one size; IP packets do not, so each mini-patch also carries
-the size of its dummy packets, optimised with the other two values.
-"""
 from multiprocessing import get_context
 
 import numpy as np

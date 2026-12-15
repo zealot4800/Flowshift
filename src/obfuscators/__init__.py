@@ -1,27 +1,3 @@
-"""Dataset-level obfuscators: each one rewrites packet traces, nothing else.
-
-All obfuscators are compared on the same footing: each defends one flow at a
-time. Every module exposes
-
-    candidates(config, link_bps) -> {label: obfuscator}
-
-with its candidate settings; the comparison picks one on the validation split
-with the same rule for everyone and reports it on the test split. An
-obfuscator has one method:
-
-    apply(trace, rng, label) -> (observed, source)
-
-`trace` and `observed` are rows of (time_ns, direction, ip_bytes); `source`
-gives, for each observed row, the trace row it carries, or -1 for a dummy.
-`label` is the flow's class, for methods that assume the sender knows its own
-service; the others ignore it.
-
-Threat model: no defender has the attacker's classifier. An obfuscator that
-needs a classifier while fitting uses `defender_classifier`, and candidate
-settings are likewise chosen with it; the attacker's classifier only scores
-the final result. A defence that runs continuously on the
-link may return a third value: what a tap records in one observation window.
-"""
 import json
 from pathlib import Path
 

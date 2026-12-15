@@ -1,12 +1,3 @@
-"""Minos (USENIX ATC'25) applied to packet traces.
-
-Following the paper's Traffic Morphing Module, which protects a flow that is
-alone in its tunnel: a dummy packet with probability `insertion_probability`
-before each of the first `front_window` packets (Section 8.2), optional
-uniform random padding (Appendix A), and the 8-byte encrypted proxy header on
-every real packet (Section 6.2). Nothing is delayed. The paper's interleaving
-of several flows in one tunnel needs other traffic and is not modelled.
-"""
 import numpy as np
 
 from ..config import policy_parameters

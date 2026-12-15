@@ -1,16 +1,3 @@
-"""BLANKET (USENIX Security'21) blind adversarial perturbations on packet traces.
-
-As in the paper, one perturbation generator G(z) is trained against a
-classifier (the defender's surrogate) on training flows and then applied
-blindly: every vector it emits covers the 5000 packet positions of a trace and
-is drawn without looking at the flow it will perturb. It combines the paper's
-three perturbations:
-`alpha` injected dummy packets (position, direction, size), padding of real
-packets, and bounded delays. The paper trains G by gradient descent through a
-sequence DNN; the classifier here consumes flow statistics, so G is a small
-parametric sampler trained by the cross-entropy method on the same objective
-(classifier error, minus byte and duration penalties).
-"""
 from multiprocessing import get_context
 
 import numpy as np

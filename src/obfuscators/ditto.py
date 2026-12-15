@@ -1,22 +1,3 @@
-"""ditto (NDSS'22) applied to packet traces.
-
-Following the paper, each direction of the protected link carries an endless
-repetition of a fixed pattern of packet sizes at a constant rate. Pattern state
-i is the ((i+1)*100/L)-th percentile of the packet sizes expected on the link
-and the largest state is the MTU (Section V). A real packet waits in the queue
-of the next-larger state and leaves, padded to that size, in the next free slot
-of that state; a slot with no real packet waiting carries a chaff packet
-(Section VI). What the eavesdropper sees is therefore the pattern itself,
-whatever the traffic.
-
-The size distribution and the rate come from training traffic only. ditto's
-evaluation runs links at up to 70% load, so the rate is set to load the link to
-`target_utilization` for a reference flow, and never above what the link can
-carry. Flow rates here span several orders of magnitude, so the reference flow
-is a candidate setting (the mean load, or the 75th or 90th percentile flow): a
-low rate wastes less chaff but makes fast flows wait. Chaff is charged while
-real packets are still waiting.
-"""
 import numpy as np
 
 from . import MTU
