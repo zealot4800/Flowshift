@@ -1,8 +1,8 @@
 """Train the attacker's classifier and the defender's surrogate on the prepared flows."""
 import argparse
 
-from packmorph import classifier
-from packmorph.config import add_dataset_arguments, load_config
+from flowshift import classifier
+from flowshift.config import add_dataset_arguments, load_config
 
 
 def main() -> int:

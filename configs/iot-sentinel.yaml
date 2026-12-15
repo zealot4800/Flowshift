@@ -83,10 +83,13 @@ obfuscation:
     fit_flows_per_service: 64
     success_threshold: 1.0
     dummy_bytes: 512
-  packmorph:
+  flowshift:
     epoch_ms: 50
-    hidden_share: 0.9
-    fit_flows_per_class: 64
+    candidate_count: 10000   # policies generated per class
+    screen_flows: [8, 32]    # training flows per policy in each screening round
+    shortlist: [1000, 100]   # policies a class keeps after each round
+    validation_flows: 64     # validation flows per finalist
+    bank_size: 4             # policies per class at test time, one drawn per flow
   minos:
     insertion_probability: 0.6
   securitas:

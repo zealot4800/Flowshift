@@ -1,7 +1,7 @@
 """Rank obfuscators by efficiency E: privacy gained per unit of communication cost.
 
 For each dataset, read the comparison results (<output_dir>/comparison/test.json,
-written by packmorph-compare) and score every obfuscator:
+written by flowshift-compare) and score every obfuscator:
 
     G = (A0 - A) / (A0 - 1/K)     privacy gain
     E = G / (1 + BW + FCT)        efficiency
@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from packmorph.config import DATASET_CONFIGS, load_config
+from flowshift.config import DATASET_CONFIGS, load_config
 
 BASELINE = 'no defence'
 
@@ -47,7 +47,7 @@ def score(config):
     saved = json.loads(path.read_text())
     results = saved['results']
     if BASELINE not in results:
-        raise ValueError(f'{path} has no "{BASELINE}" row; rerun packmorph-compare')
+        raise ValueError(f'{path} has no "{BASELINE}" row; rerun flowshift-compare')
     baseline, classes = results[BASELINE]['accuracy'], len(config['data']['categories'])
     rows = []
     for method, row in results.items():
@@ -117,7 +117,7 @@ def main() -> int:
         if missing:
             print('\nNo results yet for: ' + ', '.join(missing))
         if not scored:
-            parser.exit(1, 'No comparison results to rank; run packmorph-compare first\n')
+            parser.exit(1, 'No comparison results to rank; run flowshift-compare first\n')
         summary = overall(scored)
         print(f'\nOverall, over {len(scored)} dataset(s): E = G / (1 + bandwidth + FCT), G = (A0 - A) / (A0 - 1/K)')
         print(f'{"rank":>4}  {"obfuscator":<12} {"mean E":>7} {"mean rank":>9} {"datasets":>8}')

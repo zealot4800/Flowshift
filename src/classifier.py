@@ -52,7 +52,7 @@ class Classifier:
 
         path = artifact(config, role)
         if not (path / 'model.keras').exists():
-            raise FileNotFoundError(f'{path} has no classifier; run packmorph-classifier first')
+            raise FileNotFoundError(f'{path} has no classifier; run flowshift-classifier first')
         with np.load(path / 'scaler.npz') as scaler:
             return cls(tf.keras.models.load_model(path / 'model.keras'), scaler['mean'], scaler['scale'],
                        tuple(config['data']['categories']), dataset.cell_clock(config))

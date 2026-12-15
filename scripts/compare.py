@@ -21,10 +21,10 @@ from pathlib import Path
 
 import numpy as np
 
-from packmorph import dataset
-from packmorph.classifier import Classifier, scores
-from packmorph.config import add_dataset_arguments, load_config
-from packmorph.obfuscators import OBFUSCATORS, defender_classifier, measure
+from flowshift import dataset
+from flowshift.classifier import Classifier, scores
+from flowshift.config import add_dataset_arguments, load_config
+from flowshift.obfuscators import OBFUSCATORS, defender_classifier, measure
 
 SELECTION_MARGIN = .02  # among settings this close to the lowest validation accuracy, take the cheapest:
                         # the smallest bandwidth overhead plus FCT overhead

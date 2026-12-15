@@ -55,7 +55,7 @@ def cached(config, method, signature, fit):
     return artifact['fitted']
 
 
-from . import blanket, ditto, minipatch, minos, packmorph, securitas  # noqa: E402
+from . import blanket, ditto, flowshift, minipatch, minos, securitas  # noqa: E402
 
 OBFUSCATORS = {'minos': minos, 'blanket': blanket, 'minipatch': minipatch, 'ditto': ditto, 'securitas': securitas,
-               'packmorph': packmorph}
+               'flowshift': flowshift}

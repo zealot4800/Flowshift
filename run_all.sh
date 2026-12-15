@@ -15,8 +15,8 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 datasets=("$@")
 [[ ${#datasets[@]} -eq 0 ]] && datasets=(iot-sentinel cic-iot vnat df awf)
 
-if [[ -z "${PACKMORPH_CAPPED:-}" ]]; then
-  export PACKMORPH_CAPPED=1
+if [[ -z "${FLOWSHIFT_CAPPED:-}" ]]; then
+  export FLOWSHIFT_CAPPED=1
   exec systemd-run --user --scope --quiet -p MemoryMax="${MEMORY_MAX:-100G}" -p MemorySwapMax=0 \
     -- "$0" "${datasets[@]}"
 fi
@@ -27,7 +27,7 @@ failed=()
 for dataset in "${datasets[@]}"; do
   log="experiments/logs/$dataset.log"
   echo "=== $dataset: started $(date '+%F %T'), log $log"
-  if { "$bin/packmorph-classifier" --dataset "$dataset" && "$bin/packmorph-compare" --dataset "$dataset"; } >"$log" 2>&1; then
+  if { "$bin/flowshift-classifier" --dataset "$dataset" && "$bin/flowshift-compare" --dataset "$dataset"; } >"$log" 2>&1; then
     echo "=== $dataset: finished $(date '+%F %T')"
   else
     echo "=== $dataset: FAILED $(date '+%F %T'); see $log"
@@ -35,7 +35,7 @@ for dataset in "${datasets[@]}"; do
   fi
 done
 
-"$bin/python" scripts/efficiency.py "${datasets[@]}" | tee experiments/logs/efficiency.txt
+"$bin/python" scripts/efficiency.py "${datasets[@]}" --json experiments/efficiency.json | tee experiments/logs/efficiency.txt
 if [[ ${#failed[@]} -gt 0 ]]; then
   echo "Failed: ${failed[*]}"
   exit 1
