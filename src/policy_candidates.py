@@ -21,8 +21,8 @@ from scipy.cluster.vq import kmeans2
 from scipy.optimize import linprog
 from scipy.stats import qmc
 
-from . import MTU
-from .flowshift import BINS, CELLS, EDGES, HEADER_BYTES, MAX_FRAGMENTS, cells
+from .dataset import MTU
+from .obfuscators.flowshift import BINS, CELLS, EDGES, HEADER_BYTES, MAX_FRAGMENTS, cells
 
 CREDIT = (.01, 10.)                           # credit rates are drawn log-uniformly from this range
 IAT_QUANTILES = (10, 90, 99, 100)             # per direction: spacing inside a burst, then the GAP_LEVELS

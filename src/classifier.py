@@ -5,6 +5,7 @@ does not have it, so obfuscators that need a classifier are fitted on, and
 settings are chosen with, the surrogate: a different network trained by the
 defender on the same training flows.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,19 @@ ROLES = {'attacker': dict(hidden=(256, 128), dropout=.3, seed=0),
 
 def artifact(config, role):
     return Path(config['output_dir']) / 'classifier' / role
+
+
+def fingerprint(config, role):
+    """Identify the fitted model and preprocessing used to score traffic."""
+    digest = hashlib.sha256()
+    path = artifact(config, role)
+    for filename in ('model.keras', 'scaler.npz'):
+        try:
+            with (path / filename).open('rb') as handle:
+                hashlib.file_digest(handle, lambda: digest)
+        except FileNotFoundError:
+            raise FileNotFoundError(f'{path} has no complete classifier; run flowshift-classifier first') from None
+    return digest.hexdigest()
 
 
 def matrix(windows, clock=None):
@@ -58,16 +72,21 @@ class Classifier:
                        tuple(config['data']['categories']), dataset.cell_clock(config))
 
 
-def train(config, role, epochs=60):
+def training_data(config):
+    parts = {}
+    for split in dataset.SPLITS:
+        windows, labels, classes = dataset.load(config, split)
+        parts[split] = matrix(windows, dataset.cell_clock(config)), labels
+    return parts, classes
+
+
+def train(config, role, epochs=60, *, prepared=None):
     """Class-weighted training; the epoch with the best validation balanced accuracy is kept."""
     import tensorflow as tf
 
     shape = ROLES[role]
     seed = config['model']['split_seed'] + shape['seed']
-    parts = {}
-    for split in dataset.SPLITS:
-        windows, labels, classes = dataset.load(config, split)
-        parts[split] = matrix(windows, dataset.cell_clock(config)), labels
+    parts, classes = training_data(config) if prepared is None else prepared
     x, y = parts['train']
     # A feature with one value in every training flow (cell sizes and the synthetic clock of the
     # WF traces) carries no signal: an infinite scale zeroes it, so the attacker neither learns from it

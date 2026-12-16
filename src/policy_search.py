@@ -1,4 +1,4 @@
-"""FlowShift's policy search: the candidates of `policy_generation` measured and chosen.
+"""FlowShift's policy search: the candidates of `policy_candidates` measured and chosen.
 
   3. Screening: each candidate morphs a few training flows of its class and scores by how little the
      surrogate believes the class. The first Pareto fronts (more hidden, less overhead) go on to the
@@ -17,11 +17,11 @@ import os
 
 import numpy as np
 
-from . import defender_classifier, measure
-from .. import dataset
-from ..classifier import probabilities
-from .flowshift import Morph
-from .policy_generation import GENERATORS, generate, service_profiles
+from .obfuscation import defender_classifier, measure
+from . import dataset
+from .classifier import probabilities
+from .obfuscators.flowshift import Morph
+from .policy_candidates import GENERATORS, generate, service_profiles
 
 EXEMPLARS, NEIGHBOURS = 600, 5                # nearest-neighbour judge: example flows per class, neighbours asked
 BANK_MARGIN = .05                             # a bank's policies score within this of the class's best

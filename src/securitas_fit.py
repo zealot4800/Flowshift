@@ -1,63 +1,21 @@
+"""Fit and select a Securitas strategy using held-out validation flows."""
+
 import time
 
 import numpy as np
 
-from . import DEFENDER, cached, defender_classifier
-from .. import dataset
-from ..classifier import probabilities, scores
-from ..config import policy_parameters
+from . import dataset
+from .classifier import probabilities, scores
+from .obfuscation import defender_classifier
+from .obfuscators.securitas.transform import Securitas
+from .securitas_agent import ACTION_BYTES, build_agent
 
-ACTION_BYTES = np.arange(0, 89, 8, dtype=np.int64)  # 0 (no change), 8, ..., M = 88 payload bytes
-IP_HEADER = 20
-ICMP_BYTES = 56            # time exceeded: IP and ICMP headers, then the dropped packet's IP header and 8 bytes
-HIDDEN = 32
-BUCKETS = 16               # log2 buckets of the packet position: 0, 1, 2-3, 4-7, ...
-VERSION = 'securitas-v1'
 SAMPLES = 3                # strategies drawn from the agent at each checkpoint, besides its greedy output
 SELECTION_MARGIN = .02     # checkpoints this close to the lowest validation accuracy: take the cheapest
 MIN_GAIN = .005            # validation accuracy drop that resets the patience count
 PARAMETERS = dict(iterations=4000, batch_size=256, rollouts=4, learning_rate=1e-3, confidence_weight=.6,
                   byte_penalty=.2, similarity_reward=.2, fragment_probability=.7, icmp_probability=.48,
                   validation_interval=50, patience=20, validation_flows=2000)
-
-
-class Securitas:
-    def __init__(self, strategy, fragment_probability, icmp_probability, seed):
-        self.strategy = np.asarray(strategy, dtype=np.int64)    # payload bytes per packet position
-        self.split = np.random.default_rng(seed).random(len(self.strategy)) < fragment_probability
-        self.icmp = icmp_probability
-
-    def apply(self, trace, rng, label=None, strategy=None):
-        strategy = self.strategy if strategy is None else strategy
-        n = len(trace)
-        limit = min(n, len(strategy))
-        sizes = trace[:limit, 2]
-        action = np.where(trace[:limit, 1] == 0, strategy[:limit], 0)    # outbound packets only
-        active = action > 0
-        first = IP_HEADER + action
-        split = self.split[:limit] & active & (first < sizes)
-        rows = np.flatnonzero(split)
-        head = trace[rows].copy()
-        head[:, 2] = first[rows]
-        tail = trace[rows].copy()
-        tail[:, 2] = trace[rows, 2] - action[rows]                        # second fragment repeats the IP header
-        kept = np.concatenate([np.flatnonzero(~split), np.arange(limit, n)])
-        made = np.flatnonzero(active & ~split)
-        fakes = np.column_stack([trace[made, 0], np.zeros(len(made), dtype=np.int64), first[made]])
-        # ICMP replies: before the next inbound packet, when there is one.
-        inbound = np.flatnonzero(trace[:, 1] == 1)
-        following = np.searchsorted(inbound, made)
-        answered = made[(rng.random(len(made)) < self.icmp) & (following < len(inbound))]
-        next_inbound = inbound[np.searchsorted(inbound, answered)]
-        until = trace[next_inbound, 0]
-        replies = np.column_stack([trace[answered, 0] + (rng.random(len(answered)) * (until - trace[answered, 0])).astype(np.int64),
-                                   np.ones(len(answered), dtype=np.int64), np.full(len(answered), ICMP_BYTES)])
-        observed = np.concatenate([trace[kept], head, tail, fakes, replies])
-        source = np.concatenate([kept, rows, rows, np.full(len(fakes) + len(replies), -1)])
-        # Keep packet order: by time, then by the packet each row belongs to, fragments head first.
-        anchor = np.concatenate([kept, rows, rows + .2, made + .5, next_inbound - .25])
-        order = np.lexsort((anchor, observed[:, 0]))
-        return observed[order], source[order]
 
 
 def sequence_distance(original, observed):
@@ -105,46 +63,7 @@ def fit(config, parameters, length):
     held_seeds = np.random.default_rng(seed + 2).integers(2**32, size=len(held))
     held_bytes = sum(int(dataset.reclock(flow, clock)[:, 2].sum()) for flow in held_flows)
 
-    tf.keras.utils.set_random_seed(seed)
-    count = len(ACTION_BYTES)
-    embed = tf.keras.layers.Embedding(count, HIDDEN)
-    cell = tf.keras.layers.LSTMCell(HIDDEN)
-    head = tf.keras.layers.Dense(count)
-    offset = tf.Variable(tf.zeros((length, count)))       # each position's own preference over the actions
-    # What the agent knows of each position: the operation it triggers there and where it is in the flow.
-    context = tf.keras.layers.Embedding(2 * BUCKETS, HIDDEN)
-    where = np.minimum(np.floor(np.log2(np.arange(length) + 1)), BUCKETS - 1).astype(np.int32)
-    position = tf.constant(2 * where + shaper.split.astype(np.int32))
-    unrolled = tf.keras.layers.RNN(cell, return_sequences=True)
-    optimizer = tf.keras.optimizers.Adam(parameters['learning_rate'], global_clipnorm=1.)
-
-    @tf.function(input_signature=[tf.TensorSpec([], tf.int32), tf.TensorSpec([], tf.int32), tf.TensorSpec([], tf.bool)])
-    def sample(batch, steps, greedy):
-        state = [tf.zeros((batch, HIDDEN)), tf.zeros((batch, HIDDEN))]
-        previous = tf.zeros((batch,), dtype=tf.int32)                     # LSTM(0, 0)
-        chosen = tf.TensorArray(tf.int32, size=steps)
-        for step in tf.range(steps):
-            output, state = cell(embed(previous) + context(position[step]), state)
-            logits = head(output) + offset[step]
-            if greedy:
-                previous = tf.argmax(logits, axis=1, output_type=tf.int32)
-            else:
-                previous = tf.cast(tf.random.categorical(logits, 1)[:, 0], tf.int32)
-            chosen = chosen.write(step, previous)
-        return tf.transpose(chosen.stack())
-
-    @tf.function(input_signature=[tf.TensorSpec([None, None], tf.int32), tf.TensorSpec([None], tf.float32),
-                                  tf.TensorSpec([None, None], tf.float32)])
-    def update(chosen, advantage, used):
-        steps = tf.shape(chosen)[1]
-        with tf.GradientTape() as tape:
-            previous = tf.concat([tf.zeros_like(chosen[:, :1]), chosen[:, :-1]], axis=1)
-            logits = head(unrolled(embed(previous) + context(position[:steps]))) + offset[:steps]
-            log_p = -tf.nn.sparse_softmax_cross_entropy_with_logits(labels=chosen, logits=logits)
-            loss = tf.reduce_mean(advantage * tf.reduce_sum(log_p * used, axis=1))   # policy gradient (Eq. 6)
-        variables = [*embed.trainable_variables, *context.trainable_variables, *cell.trainable_variables,
-                     *head.trainable_variables, offset]
-        optimizer.apply_gradients(zip(tape.gradient(loss, variables), variables))
+    sample, update = build_agent(length, shaper.split, parameters['learning_rate'], seed)
 
     def judge(strategy):
         seen, _, _ = observe(held_flows, np.broadcast_to(strategy, (len(held), length)), held_seeds)
@@ -218,22 +137,3 @@ def fit(config, parameters, length):
     print(f'  securitas: a* is the {history[chosen]["candidate"]} of step {history[chosen]["iteration"]}: validation accuracy '
           f'{history[chosen]["accuracy"]:.2%}, overhead {history[chosen]["overhead"]:+.2%}', flush=True)
     return dict(strategy=strategies[chosen].tolist(), selected=history[chosen], history=history)
-
-
-def candidates(config, link_bps):
-    settings = policy_parameters(config, 'securitas')
-    unknown = set(settings) - set(PARAMETERS)
-    if unknown:
-        raise ValueError(f'unknown securitas settings: {", ".join(sorted(unknown))}')
-    parameters = PARAMETERS | settings
-    if parameters['rollouts'] < 2 or parameters['iterations'] < 1 or parameters['batch_size'] < parameters['rollouts']:
-        raise ValueError('securitas needs at least 2 rollouts, 1 iteration and a batch of at least one flow')
-    length = int(config['data'].get('window_packets', dataset.WINDOW_PACKETS))
-    seed = config['model']['split_seed']
-    signature = dict(version=VERSION, classifier=DEFENDER, parameters=parameters, length=length, seed=seed,
-                     cell_clock=dataset.cell_clock(config))
-    fitted = cached(config, 'securitas', signature, lambda: fit(config, parameters, length))
-    strategy = np.asarray(fitted['strategy'])
-    label = (f'{np.count_nonzero(strategy)} of {len(strategy)} positions active, Pr {parameters["fragment_probability"]}, '
-             f'a* {fitted["selected"]["candidate"]} of step {fitted["selected"]["iteration"]}')
-    return {label: Securitas(strategy, parameters['fragment_probability'], parameters['icmp_probability'], seed)}

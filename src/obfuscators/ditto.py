@@ -1,12 +1,10 @@
+"""Apply Ditto's repeating packet pattern to both link directions."""
 import numpy as np
 
-from . import MTU
 from .. import dataset
 from ..config import policy_parameters
-
-RATE_PERCENTILES = (75, 90)
-_fitted = {}
-
+from ..dataset import MTU
+from ..ditto_fit import fit_profile
 
 class Ditto:
     def __init__(self, pattern, rate_pps, window_seconds, window_packets):
@@ -47,19 +45,7 @@ class Ditto:
 
 def candidates(config, link_bps):
     parameters = policy_parameters(config, 'ditto')
-    key = (config['data']['root'], parameters['pattern_length'])
-    if key not in _fitted:                                                 # training traffic only
-        windows, _, _ = dataset.load(config, 'train')
-        sizes = np.minimum(np.concatenate([w[:, 2] for w in windows]), MTU)
-        length = parameters['pattern_length']
-        pattern = np.ceil(np.percentile(sizes, [(i + 1) * 100 / length for i in range(length)])).astype(int)
-        pattern[-1] = MTU
-        seconds = [max(w[-1, 0] / 1e9, 1e-3) for w in windows]
-        rates = [w[w[:, 1] == d, 2].sum() / s for w, s in zip(windows, seconds) for d in (0, 1)]
-        levels = {'mean load': float(sizes.sum() / 2 / sum(seconds)),
-                  **{f'{q}th-percentile flow': float(np.percentile(rates, q)) for q in RATE_PERCENTILES}}
-        _fitted[key] = pattern.tolist(), levels
-    pattern, levels = _fitted[key]
+    pattern, levels = fit_profile(config, parameters['pattern_length'])
     ceiling = link_bps / 8 / np.mean(pattern)                              # the link cannot carry more
     options = {}
     for name, byte_rate in levels.items():

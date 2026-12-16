@@ -4,16 +4,13 @@ A policy reshapes one class's flows toward a target profile within a bandwidth b
 epoch (`Morph`: plan, act, verify): padding, fragmentation, dummy packets and gap filling.
 `FlowShift` morphs each flow with a policy drawn from its class's bank.
 
-The banks come from training and validation flows, on a cache miss:
-  policy_generation  class profiles, targets, plans and candidate policies
-  policy_search      screening and validation of the candidates, each class's bank
-  policy_store       the banks saved per dataset and source class, and the cache check
+The policy generation, search, and storage modules fit the banks on training and validation flows.
 """
 import numpy as np
 
-from . import MTU
 from .. import dataset
 from ..config import policy_parameters
+from ..dataset import MTU
 
 EDGES = np.asarray(dataset.SIZE_BINS)
 BINS = len(EDGES) - 1
@@ -182,9 +179,9 @@ class FlowShift:
 
 
 def candidates(config, link_bps):
-    from . import policy_store        # here, not above: the search imports this module
+    from ..policy_store import policies
     parameters = policy_parameters(config, 'flowshift')
-    banks = [record['bank'] for record in policy_store.policies(config, parameters, link_bps)]
+    banks = [record['bank'] for record in policies(config, parameters, link_bps)]
     morphed = [bank for bank in banks if bank[0]['rate']]
     label = f'{len(morphed)} of {len(banks)} classes morphed, {sum(map(len, morphed))} policies'
     return {label: FlowShift(banks, int(parameters['epoch_ms'] * 1e6))}

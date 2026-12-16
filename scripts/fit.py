@@ -5,7 +5,8 @@ flowshift-compare fits on a cache miss too; give the same --link-mbps to reuse t
 import argparse
 
 from flowshift.config import add_dataset_arguments, load_config, policy_parameters
-from flowshift.obfuscators import policy_generation, policy_store
+from flowshift.policy_candidates import GENERATORS
+from flowshift.policy_store import folder, policies
 
 
 def main() -> int:
@@ -15,11 +16,11 @@ def main() -> int:
     args = parser.parse_args()
     try:
         config = load_config(args.config, dataset=args.dataset)
-        records = policy_store.policies(config, policy_parameters(config, 'flowshift'), args.link_mbps * 1e6)
+        records = policies(config, policy_parameters(config, 'flowshift'), args.link_mbps * 1e6)
         morphed = [record for record in records if record['bank'][0]['rate']]
         print(f'\nFlowShift: {len(morphed)} of {len(records)} classes morphed, {sum(len(r["bank"]) for r in morphed)} policies; '
-              f'saved in {policy_store.folder(config)}')
-        print(f'{"class":<20} ' + ' '.join(f'{g + " (gen/fin/bank)":>26}' for g in policy_generation.GENERATORS))
+              f'saved in {folder(config)}')
+        print(f'{"class":<20} ' + ' '.join(f'{g + " (gen/fin/bank)":>26}' for g in GENERATORS))
         for record in records:
             print(f'{record["name"]:<20} ' + ' '.join(f'{r["generated"]:>12}/{r["finalists"]:>4}/{r["banked"]:>2}' + ' ' * 6
                                                     for r in record['report'].values()))

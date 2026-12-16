@@ -8,13 +8,12 @@ Each dataset has its own output_dir. A fit is reused only while everything it de
 same: the settings, the data, the link rate and the surrogate classifier. The manifest is written
 last, so a fit cut short is never reused.
 """
-import hashlib
 import json
 import re
 from pathlib import Path
 
-from .. import dataset
-from ..classifier import artifact
+from . import dataset
+from .classifier import fingerprint
 from . import policy_search
 
 VERSION = 'flowshift-v1'
@@ -25,10 +24,9 @@ def folder(config):
 
 
 def signature(config, parameters, link_bps):
-    surrogate = artifact(config, 'surrogate') / 'model.keras'
     return dict(version=VERSION, parameters=parameters, link_bps=link_bps, length=dataset.WINDOW_PACKETS,
-                data={key: value for key, value in config['data'].items() if key != 'root'},
-                surrogate=hashlib.sha256(surrogate.read_bytes()).hexdigest() if surrogate.exists() else None)
+                data=config['data'], seed=config['model']['split_seed'],
+                splits=dataset.split_fingerprints(config, ('train', 'val')), surrogate=fingerprint(config, 'surrogate'))
 
 
 def save(config, depends, records):

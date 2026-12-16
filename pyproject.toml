@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "packmorph-sim"
+name = "flowshift-sim"
 version = "0.1.0"
-description = "Balanced-PKL model training and flow-feature obfuscation"
+description = "Traffic classifier training and flow obfuscation simulation"
 license = { file = "LICENSE" }
 requires-python = ">=3.12,<3.14"
 dependencies = [
@@ -21,9 +21,15 @@ dependencies = [
 replay = ["scapy>=2.5,<3"]
 
 [project.scripts]
-packmorph-classifier = "scripts.classifier:main"
-packmorph-compare = "scripts.compare:main"
+flowshift-classifier = "scripts.classifier:main"
+flowshift-fit = "scripts.fit:main"
+flowshift-compare = "scripts.compare:main"
 
 [tool.setuptools]
-packages = ["packmorph", "packmorph.obfuscators", "scripts"]
-package-dir = {packmorph = "src", "packmorph.obfuscators" = "src/obfuscators", scripts = "scripts"}
+packages = [
+  "flowshift",
+  "flowshift.obfuscators",
+  "flowshift.obfuscators.securitas",
+  "scripts",
+]
+package-dir = {flowshift = "src", "flowshift.obfuscators" = "src/obfuscators", scripts = "scripts"}

@@ -2,13 +2,31 @@
 
 FlowShift fits a traffic transformation policy per service, then measures how well an independent classifier recognizes each service and how much bandwidth and flow completion time (FCT) the policy adds. Policy search runs offline. During replay the simulator indexes the selected policy by the supplied class label.
 
-## Run VNAT
+## Run all datasets
 
-Use Python 3.12 or 3.13 from the repository root. The editable install makes the bundled configurations and datasets available to the commands.
+Use Python 3.12 or 3.13 from the repository root. The editable install lets the commands find the bundled configurations and prepared Parquet splits.
 
 ```sh
 uv venv --python 3.12 .venv
 uv pip install -e .
+./run_all.sh
+```
+
+The batch runs IoT Sentinel, CIC-IoT, VNAT, DF, and AWF. On each dataset it trains the evaluation classifier (256 and 128 hidden units) and the defender's surrogate (64 hidden units), then compares Minos, Blanket, MiniPatch, Ditto, Securitas, and FlowShift at 100 Mbps. Both classifiers are dense neural networks. The historical `model.architecture` keys in the YAML files do not select a different model.
+
+```sh
+./run_all.sh cic-iot df             # run selected datasets
+./run_all.sh --resume              # reuse completed work with the same inputs
+MEMORY_MAX=0 ./run_all.sh --resume # run on a host without a systemd user session
+```
+
+By default the batch runs in a systemd scope capped at 100 GiB of RAM with swap disabled. Set `MEMORY_MAX=60G` to choose another cap. `MEMORY_MAX=0` disables the scope and its cap. With `--resume`, use the same dataset and classifier settings as the original run. The comparison saves each method as it finishes and checks the configuration, split files, and trained models before reusing a result. An interrupted method may need to fit again. The default search settings can take many hours on CPU, especially on DF and AWF.
+
+Follow progress in `experiments/logs/<dataset>.log`. The new ranking is written to `experiments/efficiency.json` and `experiments/logs/efficiency.txt` for the datasets that finish. Each dataset's classifier reports and comparison JSON are under its configured `output_dir` in `experiments/`.
+
+## Run VNAT
+
+```sh
 .venv/bin/flowshift-classifier --dataset vnat
 .venv/bin/flowshift-fit --dataset vnat --link-mbps 100
 .venv/bin/flowshift-compare flowshift --dataset vnat --link-mbps 100
@@ -17,7 +35,11 @@ uv pip install -e .
 
 If you already have a Python environment, you can also install with `python -m pip install -e .`.
 
-The classifier command trains the independent evaluation network and the defender's surrogate. The fit command needs only the trained surrogate and the train and validation splits. The comparison command also fits on a cache miss. Omit the method argument to compare all methods. Use `--config path/to/file.yaml` for a standalone config. The bundled datasets are `vnat`, `cic-iot`, `iot-sentinel`, `df` and `awf`. Run `./run_all.sh` for the complete sequence on a Linux host with a systemd user session.
+The fit command uses the trained surrogate and the train and validation splits. The comparison command fits on a cache miss. Omit the method argument to compare all six methods, or give their names to run a subset. Use `--config path/to/file.yaml` for a standalone config.
+
+## Source layout
+
+The packet transformations and comparison entry points live in [src/obfuscators](src/obfuscators). Securitas applies a fitted strategy in [transform.py](src/obfuscators/securitas/transform.py), builds its recurrent policy in [securitas_agent.py](src/securitas_agent.py), and fits and validates that policy in [securitas_fit.py](src/securitas_fit.py). Blanket, Ditto, and MiniPatch also fit their policies from training modules in [src](src). Shared measurement and caching live in [obfuscation.py](src/obfuscation.py).
 
 ## How FlowShift builds its policies
 
@@ -33,6 +55,6 @@ A policy reshapes one class's flows toward a target traffic profile within a ban
 
 The `flowshift` section of each [dataset configuration](configs/vnat.yaml) holds the settings above. Classes in `fixed_classes` (C2 in VNAT) pass through unchanged and are never targets.
 
-The code is in four modules under [src/obfuscators](src/obfuscators): `policy_generation.py` (profiles and candidates, steps 1-2), `policy_search.py` (screening, validation and banks, steps 3-5), `policy_store.py` (saving and loading) and `flowshift.py` (applying a saved policy to traffic).
+[policy_candidates.py](src/policy_candidates.py) builds profiles and candidates. [policy_search.py](src/policy_search.py) screens and selects the policies, and [policy_store.py](src/policy_store.py) saves and loads them. [flowshift.py](src/obfuscators/flowshift.py) applies a saved policy to traffic.
 
-Policies are saved per dataset and source class: `<output_dir>/obfuscators/flowshift/policies/NNN_<class>.json` holds one class's bank and its search report, and `manifest.json` records what the fit depended on. The fit is redone when the settings, the data, the link rate or the surrogate change. Each report gives, per generator, how many policies were generated, the best screening score, and how many reached the finalists and the bank. `flowshift-fit` prints that table. The independent evaluation in `comparison/test.json` reports balanced accuracy, bandwidth overhead, mean FCT overhead and per-class results as fractions.
+Policies are saved per dataset and source class: `<output_dir>/obfuscators/flowshift/policies/NNN_<class>.json` holds one class's bank and its search report, and `manifest.json` records what the fit depended on. The fit is redone when the settings, the data, the link rate or the surrogate change. Each report gives, per generator, how many policies were generated, the best screening score, and how many reached the finalists and the bank. `flowshift-fit` prints that table. The independent evaluation in `comparison/test.json` reports accuracy, balanced accuracy, bandwidth overhead, and mean FCT overhead as fractions.

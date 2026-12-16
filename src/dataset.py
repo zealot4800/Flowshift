@@ -204,6 +204,16 @@ def split_path(config, split):
     return root / f'{split}.parquet'
 
 
+def split_fingerprints(config, splits=SPLITS):
+    """Identify the prepared files that a saved result used."""
+    files = {}
+    for split in splits:
+        path = split_path(config, split)
+        stat = path.stat()
+        files[split] = [str(path), stat.st_size, stat.st_mtime_ns]
+    return files
+
+
 def _write_split(path, store):
     """Store one window per row, with an ordered list of integer packet structs."""
     packets = pa.StructArray.from_arrays(
