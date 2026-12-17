@@ -94,7 +94,10 @@ class Morph:
         first = np.searchsorted(epochs, np.arange(int(epochs[-1]) + 3))
         finish = int(times[-1])                                         # no gap filling after the last real packet
         last = np.full(2, int(times[0]))                                # latest emission per direction
+        rule = [bool(np.isfinite(gap) and gap > 0) for gap in self.gap]  # per direction: is there a gap rule
         credit, emitted, rows, dummies = 0., np.zeros(CELLS), [], np.zeros((0, 3), dtype=np.int64)
+        # Most epochs of a sparse flow hold no real packet, no silence to fill and no shortfall: a step with
+        # nothing to work on is skipped. No skipped step draws a random number, so the result is the same.
         for epoch in range(len(first) - 1):
             real = np.arange(first[epoch], first[epoch + 1])
             if epochs[0] <= epoch <= epochs[-1]:                       # credit for time, while the flow lasts
@@ -103,51 +106,55 @@ class Morph:
             if len(dummies):
                 dummies[0, 2] += SYNC_BYTES
                 rows.append(np.column_stack([dummies, np.full(len(dummies), -1)]))
-            # Act: reshape each real packet if the credit earned so far pays for it.
-            use = np.zeros(len(real), dtype=bool)
-            marked = -1                                                 # the packet carrying the header
-            for k, (cost, earned) in enumerate(zip(price[real].tolist(), (self.rate * sizes[real]).tolist())):
-                if cost and cost + header <= credit:
-                    credit -= cost + header
-                    use[k], marked, header = True, (k if header else marked), 0
-                credit += earned
-            count = np.where(use, pieces[real], 1)
-            owner = np.repeat(real, count)
-            share = (sizes[owner] - HEADER_BYTES) // np.repeat(count, count)
-            lead = np.concatenate(([0], np.cumsum(count)[:-1]))         # first piece of each packet
-            size = np.where(np.repeat(count, count) > 1, share + HEADER_BYTES, np.where(np.repeat(use, count), padded[owner], sizes[owner]))
-            split = count > 1
-            size[lead[split]] += (sizes[real][split] - HEADER_BYTES) - share[lead[split]] * count[split]
-            if marked >= 0:
-                size[lead[marked]] += SYNC_BYTES
-            rows.append(np.column_stack([times[owner], directions[owner], size, owner]))
-            emitted += np.bincount(cells(directions[owner], size), minlength=CELLS)
+            owner = real
+            if len(real):
+                # Act: reshape each real packet if the credit earned so far pays for it.
+                use = np.zeros(len(real), dtype=bool)
+                marked = -1                                             # the packet carrying the header
+                for k, (cost, earned) in enumerate(zip(price[real].tolist(), (self.rate * sizes[real]).tolist())):
+                    if cost and cost + header <= credit:
+                        credit -= cost + header
+                        use[k], marked, header = True, (k if header else marked), 0
+                    credit += earned
+                count = np.where(use, pieces[real], 1)
+                owner = np.repeat(real, count)
+                share = (sizes[owner] - HEADER_BYTES) // np.repeat(count, count)
+                lead = np.concatenate(([0], np.cumsum(count)[:-1]))     # first piece of each packet
+                size = np.where(np.repeat(count, count) > 1, share + HEADER_BYTES, np.where(np.repeat(use, count), padded[owner], sizes[owner]))
+                split = count > 1
+                size[lead[split]] += (sizes[real][split] - HEADER_BYTES) - share[lead[split]] * count[split]
+                if marked >= 0:
+                    size[lead[marked]] += SYNC_BYTES
+                rows.append(np.column_stack([times[owner], directions[owner], size, owner]))
+                emitted += np.bincount(cells(directions[owner], size), minlength=CELLS)
             # Gap rule: no silence in a direction longer than the decoy's typical longest gap.
             stop = min((epoch + 1) * self.epoch, finish)
             for direction in (0, 1):
                 gap = self.gap[direction]
-                sent = np.concatenate([times[owner][directions[owner] == direction], dummies[dummies[:, 1] == direction, 0]])
-                if np.isfinite(gap) and gap > 0:
+                sent = (np.concatenate([times[owner][directions[owner] == direction], dummies[dummies[:, 1] == direction, 0]])
+                        if len(owner) or len(dummies) else dummies[:0, 0])
+                if rule[direction]:
                     fill, at = [], last[direction]
-                    for moment in [*np.sort(sent).tolist(), stop]:
+                    for moment in [*(np.sort(sent).tolist() if len(sent) else ()), stop]:
                         while moment - at > gap and at + gap < stop:
                             at = int(at + gap)
                             fill.append(at)
                         at = max(at, moment)
-                    cell, size = self._dummies(direction, len(fill), rng)
-                    due = size.copy()
-                    if len(due):
-                        due[0] += header                                    # the epoch's first action carries the header
-                    paid = np.cumsum(due) <= credit                         # in time order, while credit lasts
-                    paid &= np.cumsum(~paid) == 0
-                    if paid.any():
-                        fill, size = np.asarray(fill[:len(cell)], dtype=np.int64)[paid], size[paid]
-                        size[0] += header
-                        credit -= size.sum()
-                        header = 0
-                        np.add.at(emitted, cell[paid], 1)
-                        rows.append(np.column_stack([fill, np.full(len(fill), direction), size, np.full(len(fill), -1)]))
-                        sent = np.concatenate([sent, fill])
+                    if fill:                                            # a silence to fill
+                        cell, size = self._dummies(direction, len(fill), rng)
+                        due = size.copy()
+                        if len(due):
+                            due[0] += header                            # the epoch's first action carries the header
+                        paid = np.cumsum(due) <= credit                 # in time order, while credit lasts
+                        paid &= np.cumsum(~paid) == 0
+                        if paid.any():
+                            fill, size = np.asarray(fill[:len(cell)], dtype=np.int64)[paid], size[paid]
+                            size[0] += header
+                            credit -= size.sum()
+                            header = 0
+                            np.add.at(emitted, cell[paid], 1)
+                            rows.append(np.column_stack([fill, np.full(len(fill), direction), size, np.full(len(fill), -1)]))
+                            sent = np.concatenate([sent, fill])
                 if len(sent):
                     last[direction] = max(last[direction], int(sent.max()))
             if epoch >= len(first) - 2 or first[epoch + 1] == 0:
@@ -156,13 +163,16 @@ class Morph:
             # Verify what was emitted against the decoy's profile; plan the shortfall as dummies.
             short = np.maximum(self.share * self.expand * first[epoch + 1] - emitted, 0) * (self.profile > 0)
             count = short.astype(np.int64) + (rng.random(CELLS) < short - short.astype(np.int64))
+            if not count.any():                                         # no shortfall: no dummies
+                dummies = dummies[:0]
+                continue
             cell = rng.permutation(np.repeat(np.arange(CELLS), count))
             size = np.rint(self.low[cell] + rng.random(len(cell)) * (self.high[cell] - self.low[cell])).astype(np.int64)
             paid = np.cumsum(size) + SYNC_BYTES <= credit              # volume rule, within earned credit
             cell, size = cell[paid], size[paid]
             credit -= size.sum() + (SYNC_BYTES if len(cell) else 0)
             np.add.at(emitted, cell, 1)
-            dummies = self._schedule(epoch + 1, cell, size, rng)
+            dummies = self._schedule(epoch + 1, cell, size, rng) if len(cell) else dummies[:0]
         out = np.concatenate(rows)
         out = out[np.argsort(out[:, 0], kind='stable')]
         return out[:, :3], out[:, 3]
