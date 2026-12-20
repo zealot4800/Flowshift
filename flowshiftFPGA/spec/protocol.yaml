@@ -1,0 +1,136 @@
+# FlowShift FPGA constants: the single source for sim/golden.py (read directly) and
+# rtl/flowshift/fs_pkg.sv (written by tools/gen.py). See design.md for their meaning.
+version: 1
+clock_hz: 225000000            # one planner tick = one 225 MHz box-clock cycle = 4.44 ns
+
+record:
+  header_bytes: 16             # FlowShift header inside TLS
+  tls_bytes: 22                # TLS 1.3: 5-byte header, 1-byte inner type, 16-byte tag
+  tcp_ip_bytes: 40             # IPv4 + TCP; FNS data segments carry no TCP options
+  mss: 1460                    # build FNS with FNS_TCP_STACK_MSS=1460: 1,500-byte IP packets
+  kinds: {HELLO: 1, READY: 2, DATA: 3, DUMMY: 4, END: 5, RESULT: 6}
+  header:                      # in order; multibyte fields big-endian; byte 0 in AXI lane 0
+    - [version, 1]
+    - [kind, 1]
+    - [stream_id, 2]           # DATA and DUMMY: data_stream; control records: 0
+    - [run_id, 4]
+    - [sequence, 4]            # per direction, from 0; a record never reuses one
+    - [valid_len, 2]           # genuine bytes at the front of a DATA body
+    - [body_len, 2]            # bytes after the header, padding included
+  data_stream: 1
+  errors: {VERSION: 1, KIND: 2, RUN: 3, STREAM: 4, SEQUENCE: 5, LENGTH: 6, FIELDS: 7, PAYLOAD: 8, WRAP: 9}
+
+session:                       # control records (rtl/flowshift/fs_session.sv); bodies big-endian, in order
+  port: 9443
+  hello_bytes: 64              # HELLO body: the run descriptor, written identically to both endpoints
+  end: [[bytes, 8], [data_records, 8], [digest, 32]]                 # the sender's source totals
+  result: [[bytes, 8], [data_records, 8], [digest, 32], [status, 4]] # the receiver's recovered totals
+  status: {BYTES: 0, RECORDS: 1, DIGEST: 2}                        # RESULT status bit: that total matched END's
+  errors: {SOCKET: 1, TLS: 2, FRAMER: 3, DECODER: 4, MERGE: 5, SOURCE: 6, PROTOCOL: 7, DESCRIPTOR: 8}
+
+registers:                     # the OpenNIC 250 MHz box: PF0 BAR2 0x100000, 1 MB, 32-bit words (rtl/shell/fs_core.sv)
+  bar2_offset: 0x100000
+  signature: 0x46534831        # 'FSH1'
+  # A value of n words: word i holds bits 32i..32i+31. Keys, IVs and digests are the big-endian
+  # integers of their bytes; the descriptor's byte i is bits 8i..8i+7. WO reads as 0.
+  global:                      # [name, byte offset, words, access]
+    - [SIGNATURE, 0x000, 1, RO]
+    - [VERSION, 0x004, 1, RO]
+    - [CONTROL, 0x008, 1, WO]           # bit 0 RESET: clear both endpoints and their keys; bit 1 START
+    - [STATUS, 0x00C, 1, RO]            # see status_bits
+    - [RUN_ID, 0x010, 1, RW]
+    - [MODE, 0x014, 1, RW]              # bits 1:0 mode, bit 2 windows on
+    - [CYCLES_PER_BYTE, 0x018, 1, RW]
+    - [SRC_STREAM, 0x01C, 1, RW]
+    - [SRC_TOTAL, 0x020, 2, RW]
+    - [SRC_CHUNK, 0x028, 1, RW]
+    - [SRC_SEED, 0x030, 2, RW]
+    - [SLOT_BASE, 0x038, 2, RW]
+    - [SLOTS, 0x040, 2, RW]
+    - [NOW, 0x048, 2, RO]               # reading word 0 latches word 1
+    - [PRELOAD_FRAMES, 0x050, 1, RO]
+    - [PRELOAD_OTHERS, 0x054, 1, RO]    # frames that were not preload frames, dropped
+    - [PRELOAD_ERRORS, 0x058, 1, RO]    # malformed preload frames and HBM write errors
+    - [HBM_STATUS, 0x05C, 1, RO]        # bit 0 calibrated, bit 1 CATTRIP (over-temperature), bits 14:8 temperature in C
+    - [DESC, 0x080, 16, RW]
+  endpoints: {RECEIVER: 0x1000, SENDER: 0x2000}
+  endpoint:
+    - [MAC, 0x000, 2, RW]
+    - [IP, 0x008, 1, RW]
+    - [PEER_IP, 0x00C, 1, RW]
+    - [MASK, 0x010, 1, RW]
+    - [GATEWAY, 0x014, 1, RW]
+    - [SEED, 0x018, 2, RW]
+    - [STEP_SEND, 0x020, 1, RW]
+    - [STEP_LEN, 0x024, 3, RW]
+    - [TX_KEY, 0x040, 4, WO]
+    - [TX_IV, 0x050, 3, WO]
+    - [RX_KEY, 0x060, 4, WO]
+    - [RX_IV, 0x070, 3, WO]
+    - [POLICY, 0x100, 86, WO]
+    - [SCRIPT_OWN, 0x400, 128, WO]
+    - [SCRIPT_PEER, 0x600, 128, WO]
+    - [FLAGS, 0x800, 1, RO]             # see flag_fields
+    - [RESULT_STATUS, 0x804, 1, RO]
+    - [PEER_BYTES, 0x808, 2, RO]
+    - [PEER_RECORDS, 0x810, 2, RO]
+    - [OWN_BYTES, 0x818, 2, RO]
+    - [OWN_RECORDS, 0x820, 2, RO]
+    - [FRAMES, 0x828, 2, RO]
+    - [WIRE_BYTES, 0x830, 2, RO]
+    - [CREDIT, 0x838, 2, RO]
+    - [LATE, 0x840, 2, RO]
+    - [PLANS_TRUNCATED, 0x848, 1, RO]
+    - [PLANS_DROPPED, 0x84C, 1, RO]
+    - [TX_SEGMENTS, 0x850, 1, RO]       # TCP segments this endpoint sent, from the frame tap (measurement only)
+    - [TX_TRANSPORT_ONLY, 0x854, 1, RO] # of which without payload: ACK, SYN, FIN
+    - [RX_SEGMENTS, 0x858, 1, RO]       # TCP segments it received
+    - [RX_TRANSPORT_ONLY, 0x85C, 1, RO]
+    - [PEER_DIGEST, 0x880, 8, RO]
+    - [OWN_DIGEST, 0x8A0, 8, RO]
+  status_bits: {RUNNING: 0, SENDER_READY: 1, DONE: 2, FAIL: 3, PASS: 4}   # DONE, FAIL, PASS: both endpoints
+  flag_fields: {READY: [0, 1], DONE: [1, 1], FAIL: [2, 1], PASS: [3, 1], FAIL_CODE: [8, 4], SOCK_ERR: [12, 3],
+                TLS_ERR: [16, 3], FRAMER_ERR: [20, 4], DECODER_ERR: [24, 4]}   # [lowest bit, width]
+  preload: {ethertype: 0x88B5, magic: 0x4C505346, max_bytes: 1024}   # magic 'FSPL' little-endian
+
+tls:                           # TLS 1.3 record layer (rtl/tls/fs_tls.sv); handshake flights from tools/tls13.py
+  script_bytes: 512            # per direction: this endpoint's flights, and the peer's it expects
+  steps: 3                     # client: send, expect, send; server: expect, send, expect
+  errors: {HANDSHAKE: 1, HEADER: 2, TAG: 3, CONTENT: 4, RECORD: 5, AFTER_CLOSE: 6}
+
+planner:
+  size_edges: [0, 100, 200, 400, 800, 1200, 1400, 1501]   # src/dataset.py SIZE_BINS (IP bytes)
+  max_fragments: 8             # packmorph.MAX_FRAGMENTS
+  piece_slack: 24              # packmorph.SLACK = MAX_FRAGMENTS + SYNC_BYTES
+  epoch_ticks: 11250000        # 50 ms, configs/vnat.yaml packmorph.epoch_ms
+  window_ticks: 3375000000     # 15 s, dataset.WINDOW_SECONDS
+  window_packets: 5000         # dataset.WINDOW_PACKETS
+  plan_max: 1024               # dummies one volume plan may hold
+  order_slack: 64              # ticks an item waits so every earlier-stamped event is queued
+  purposes: {SIZE: 1, GAP: 2, VCOUNT: 3, VSHUF: 4, VITEM: 5}   # random-draw domains
+  events: {READY: 0, CHUNK: 1, PEER: 2, FRAME: 3, END: 4}     # planner input kinds
+
+modes: {IDENTITY: 0, SIZE_ONLY: 1, DUMMY_ONLY: 2, FLOW_SHIFT: 3}
+
+link:                          # the shaper's model of a 100 Mb/s Ethernet link (design.md)
+  mbps: 100
+  wire_extra_bytes: 24         # FCS 4, preamble and SFD 8, inter-frame gap 12
+  min_frame_bytes: 60          # Ethernet frame without FCS; the MAC pads shorter frames
+  max_frame_bytes: 1514
+  cmac_dst_base: 6             # OpenNIC tuser_dst: bit 6 + i selects CMAC i
+
+# One endpoint's policy table: 32-bit words, in this order, for the direction it transmits.
+# Thresholds are unsigned Q0.32, shares and sizes Q16.16, credit in 1/65,536 bytes.
+policy_layout:
+  - [flags, 1]                 # bit 0 active (rate > 0), bit 1 gap rule on
+  - [earn, 1]                  # f_d x rate, Q16.16, per byte of each real packet
+  - [allowance, 2]             # f_d x rate x pace x epoch, Q16.16 bytes, low word first
+  - [gap, 2]                   # decoy's median longest gap in ticks, low word first
+  - [move, 49]                 # [source bin][goal bin] cumulative goal thresholds
+  - [share_expand, 7]          # decoy share x expand per own cell, Q16.16
+  - [profile, 7]               # cumulative decoy-profile thresholds per own cell
+  - [profile_mask, 1]          # bit c: decoy profile of own cell c is above zero
+  - [low, 7]                   # 10th-percentile IP size per own cell, Q16.16
+  - [high, 7]                  # 90th-percentile IP size per own cell, Q16.16
+  - [burst, 1]                 # FlowShift v3: volume dummies leave in runs of this many (1: no runs)
+  - [spacing, 1]               # ticks between a run's dummies, at most epoch / (burst + 1)

@@ -1,0 +1,48 @@
+diff --git a/script/build.tcl b/script/build.tcl
+index 6215589..92ff985 100644
+--- a/script/build.tcl
++++ b/script/build.tcl
+@@ -445,7 +445,7 @@ if {$sim} {
+ # Implement design
+ if {$impl} {
+     update_compile_order -fileset sources_1
+-    _do_impl $jobs {"Vivado Implementation Defaults"}
++    _do_impl $jobs {"Performance_ExplorePostRoutePhysOpt"}    ;# FlowShift: design.md, Physical implementation
+ }
+ 
+ if {$post_impl} {
+diff --git a/src/box_250mhz/box_250mhz.sv b/src/box_250mhz/box_250mhz.sv
+index b552721..5e7b0b5 100644
+--- a/src/box_250mhz/box_250mhz.sv
++++ b/src/box_250mhz/box_250mhz.sv
+@@ -89,6 +89,7 @@ module box_250mhz #(
+   input                          ref_clk_100mhz,
+ `elsif __au55c__
+   input                          ref_clk_100mhz,
++  output                         hbm_cattrip,      // FlowShift: the HBM stack's over-temperature alarm
+ `elsif __au50__
+   input                          ref_clk_100mhz,
+ `elsif __au280__
+diff --git a/src/open_nic_shell.sv b/src/open_nic_shell.sv
+index 2f67fba..5540865 100644
+--- a/src/open_nic_shell.sv
++++ b/src/open_nic_shell.sv
+@@ -244,7 +244,9 @@ module open_nic_shell #(
+ `elsif __au55n__
+   OBUF hbm_cattrip_obuf_inst (.I(1'b0), .O(hbm_cattrip));
+ `elsif __au55c__
+-  OBUF hbm_cattrip_obuf_inst (.I(1'b0), .O(hbm_cattrip));
++  // FlowShift uses HBM: the pin carries the HBM controller's CATTRIP (UG1469), 0 unless over temperature
++  wire box_hbm_cattrip;
++  OBUF hbm_cattrip_obuf_inst (.I(box_hbm_cattrip), .O(hbm_cattrip));
+ `elsif __au250__
+   
+ `elsif __au200__
+@@ -1014,6 +1016,7 @@ module open_nic_shell #(
+     .ref_clk_100mhz                   (ref_clk_100mhz),
+   `elsif __au55c__
+     .ref_clk_100mhz                   (ref_clk_100mhz),
++    .hbm_cattrip                      (box_hbm_cattrip),
+   `elsif __au50__
+     .ref_clk_100mhz                   (ref_clk_100mhz),
+   `elsif __au280__

@@ -1,0 +1,19 @@
+# The six FPGA test configurations (design.md, Test configurations). Every run is shaped to
+# 100 Mb/s in both directions and repeated in IDENTITY and FLOW_SHIFT.
+link_mbps: 100
+seeds: {correctness: 3, completion_time: 5}
+configurations:
+  F2:  {class: File Transfer, source: generated, bytes: 2000000000}
+  F5:  {class: File Transfer, source: generated, bytes: 5000000000}
+  F10: {class: File Transfer, source: generated, bytes: 10000000000}
+  S5:  {class: Streaming, source: stream, seconds: 300}
+  S10: {class: Streaming, source: stream, seconds: 600}
+  S30: {class: Streaming, source: stream, seconds: 1800}
+stream:                        # host-side encoding before preload (assumption, design.md; tools/host.py media):
+                               # constant-rate video with filler, no null packets in the multiplex
+  width: 3840
+  height: 2160
+  fps: 30
+  video: {codec: h264, kbps: 20000}
+  audio: {codec: aac, kbps: 128}
+  ts_packets_per_chunk: 7      # 1,316-byte chunks

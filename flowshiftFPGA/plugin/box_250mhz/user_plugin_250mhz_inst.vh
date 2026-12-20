@@ -1,0 +1,52 @@
+// FlowShift in the 250 MHz box (rtl/shell/fs_plugin.sv). Requires USE_PHYS_FUNC = 1 and the U55C
+// (fpga/opennic.patch adds the box's hbm_cattrip output).
+assign mod_rst_done[15:1] = {15{1'b1}};
+
+fs_plugin #(
+  .NUM_QDMA      (NUM_QDMA),
+  .NUM_INTF      (NUM_PHYS_FUNC),
+  .NUM_CMAC_PORT (NUM_CMAC_PORT)
+) fs_plugin_inst (
+  .s_axil_awvalid               (s_axil_awvalid),
+  .s_axil_awaddr                (s_axil_awaddr),
+  .s_axil_awready               (s_axil_awready),
+  .s_axil_wvalid                (s_axil_wvalid),
+  .s_axil_wdata                 (s_axil_wdata),
+  .s_axil_wready                (s_axil_wready),
+  .s_axil_bvalid                (s_axil_bvalid),
+  .s_axil_bresp                 (s_axil_bresp),
+  .s_axil_bready                (s_axil_bready),
+  .s_axil_arvalid               (s_axil_arvalid),
+  .s_axil_araddr                (s_axil_araddr),
+  .s_axil_arready               (s_axil_arready),
+  .s_axil_rvalid                (s_axil_rvalid),
+  .s_axil_rdata                 (s_axil_rdata),
+  .s_axil_rresp                 (s_axil_rresp),
+  .s_axil_rready                (s_axil_rready),
+  .s_axis_qdma_h2c_tvalid       (s_axis_qdma_h2c_tvalid),
+  .s_axis_qdma_h2c_tdata        (s_axis_qdma_h2c_tdata),
+  .s_axis_qdma_h2c_tkeep        (s_axis_qdma_h2c_tkeep),
+  .s_axis_qdma_h2c_tlast        (s_axis_qdma_h2c_tlast),
+  .s_axis_qdma_h2c_tready       (s_axis_qdma_h2c_tready),
+  .m_axis_qdma_c2h_tvalid       (m_axis_qdma_c2h_tvalid),
+  .m_axis_qdma_c2h_tdata        (m_axis_qdma_c2h_tdata),
+  .m_axis_qdma_c2h_tkeep        (m_axis_qdma_c2h_tkeep),
+  .m_axis_qdma_c2h_tlast        (m_axis_qdma_c2h_tlast),
+  .m_axis_qdma_c2h_tuser_size   (m_axis_qdma_c2h_tuser_size),
+  .m_axis_qdma_c2h_tuser_src    (m_axis_qdma_c2h_tuser_src),
+  .m_axis_qdma_c2h_tuser_dst    (m_axis_qdma_c2h_tuser_dst),
+  .m_axis_adap_tx_250mhz_tvalid     (m_axis_adap_tx_250mhz_tvalid),
+  .m_axis_adap_tx_250mhz_tdata      (m_axis_adap_tx_250mhz_tdata),
+  .m_axis_adap_tx_250mhz_tkeep      (m_axis_adap_tx_250mhz_tkeep),
+  .m_axis_adap_tx_250mhz_tlast      (m_axis_adap_tx_250mhz_tlast),
+  .m_axis_adap_tx_250mhz_tuser_size (m_axis_adap_tx_250mhz_tuser_size),
+  .m_axis_adap_tx_250mhz_tuser_src  (m_axis_adap_tx_250mhz_tuser_src),
+  .m_axis_adap_tx_250mhz_tuser_dst  (m_axis_adap_tx_250mhz_tuser_dst),
+  .s_axis_adap_rx_250mhz_tready     (s_axis_adap_rx_250mhz_tready),
+  .mod_rstn                     (mod_rstn[0]),
+  .mod_rst_done                 (mod_rst_done[0]),
+  .ref_clk_100mhz               (ref_clk_100mhz),
+  .hbm_cattrip                  (hbm_cattrip),
+  .axil_aclk                    (axil_aclk),
+  .axis_aclk                    (axis_aclk)
+);
